@@ -1,0 +1,19 @@
+{
+  "name": "codex-inline-translator",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "start": "node bridge/server.mjs",
+    "test": "node --test bridge/*.test.mjs",
+    "install:local": "node scripts/install.mjs",
+    "build:ocr": "mkdir -p bridge/bin && swiftc -O bridge/VisionOCR.swift -o bridge/bin/vision-ocr",
+    "prepare:assets": "node scripts/prepare-assets.mjs"
+  },
+  "engines": {
+    "node": ">=22"
+  },
+  "dependencies": {
+    "ws": "8.21.0"
+  }
+}

@@ -1,0 +1,11 @@
+import {spawn} from 'node:child_process';
+import {dirname,resolve} from 'node:path';
+import {fileURLToPath} from 'node:url';
+import {homedir} from 'node:os';
+import {existsSync} from 'node:fs';
+const root=resolve(dirname(fileURLToPath(import.meta.url)),'..');
+const installed=resolve(homedir(),'Library/Application Support/CodexInlineTranslator/bridge/native-host.mjs');
+const child=spawn(process.execPath,[existsSync(installed)?installed:resolve(root,'bridge/native-host.mjs')],{stdio:['pipe','pipe','inherit']});
+let buffer=Buffer.alloc(0);
+child.stdout.on('data',chunk=>{buffer=Buffer.concat([buffer,chunk]);if(buffer.length<4||buffer.length<buffer.readUInt32LE()+4)return;const data=JSON.parse(buffer.subarray(4,buffer.readUInt32LE()+4));if(data.error){console.error(data.error);process.exitCode=1;}else{spawn('/usr/bin/open',['-a','Google Chrome',data.dashboardUrl],{stdio:'ignore'}).unref();console.log('已打开本地翻译设置。');}child.kill();});
+const data=Buffer.from(JSON.stringify({protocolVersion:1,type:'connect'})),header=Buffer.alloc(4);header.writeUInt32LE(data.length);child.stdin.end(Buffer.concat([header,data]));

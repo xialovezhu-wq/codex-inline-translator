@@ -1,0 +1,14 @@
+[
+  {
+    "file": "SourceHanSansCN-VF.ttf.woff2",
+    "sha256": "f971e3bff46f76b49e1d5510556c2297c618ec4b491a295a4e741cdd38257799",
+    "size": 7711988,
+    "url": "https://raw.githubusercontent.com/DonutShinobu/ShinobuTranslator/e2f0746bfbfcf68ebfbded93f223380f07336a62/public/fonts/SourceHanSansCN-VF.ttf.woff2"
+  },
+  {
+    "file": "SourceHanSansTW-VF.ttf.woff2",
+    "sha256": "02d13bf72beafab07aa4a738477e7bccf6ed5cfc29d17b24908fb3b67e9f9318",
+    "size": 5374996,
+    "url": "https://raw.githubusercontent.com/DonutShinobu/ShinobuTranslator/e2f0746bfbfcf68ebfbded93f223380f07336a62/public/fonts/SourceHanSansTW-VF.ttf.woff2"
+  }
+]
