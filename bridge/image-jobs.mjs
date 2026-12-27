@@ -64,10 +64,12 @@ export class ImageJobs {
   }
   // Called only from mutate-owned operations, including read APIs that recover leases.
   recoverJobs(enabled,available){
-    let changed=false;
+    let changed=false,hasExcluded=false;
     for(const job of this.jobs.values()){
+      if(job.state==='completed')continue;
       if(job.state==='running'&&job.leaseUntil<this.now()){this.release(job,'后台连接恢复后继续');changed=true;}
       if(!this.pageAllowed(job.pageUrl)){
+        hasExcluded=true;
         if(['queued','running'].includes(job.state)&&job.stage!=='此网页已设为不翻译'){this.release(job,'此网页已设为不翻译');changed=true;}
         continue;
       }
@@ -91,11 +93,19 @@ export class ImageJobs {
       }
     }
     if(changed)this.save();
+    return hasExcluded;
   }
   recover(enabled=false){return this.mutate(async()=>{const available=await this.available();this.recoverJobs(enabled,available);return {enabled,available};});}
-  projection(all=[...this.jobs.values()]){
-    const counts={queued:0,running:0,completed:0,failed:0},pending=[];
-    for(const job of all){if(job.state in counts)counts[job.state]++;if(job.state==='queued')pending.push(job);}
+  projection(all=[...this.jobs.values()],includePositions=true){
+    const counts={queued:0,running:0,completed:0,failed:0},pending=includePositions?[]:null;
+    for(const job of all){
+      if(job.state in counts)counts[job.state]++;
+      if(job.state!=='queued')continue;
+      if(pending)pending.push(job);
+      // Retain ordering errors for malformed timestamps from older queue files.
+      else if(typeof job.createdAt!=='number')return this.projection(all);
+    }
+    if(!pending)return {counts,positions:null};
     pending.sort((a,b)=>a.createdAt-b.createdAt);
     const positions=new Map(pending.map((job,index)=>[job.id,index+counts.running]));
     return {counts,positions};
@@ -109,15 +119,27 @@ export class ImageJobs {
     return this.snapshotView(enabled,available,filter);
   }
   snapshotView(enabled,available,filter={}){
-    const all=[...this.jobs.values()],projection=this.projection(all),{counts}=projection;
+    const countsOnly=filter&&!Array.isArray(filter.imageUrls)&&(
+      Array.isArray(filter.ids)?filter.ids.length===0:filter.summary===true
+    );
+    const all=[...this.jobs.values()],projection=this.projection(all,!countsOnly),{counts}=projection;
     let selected=all,clearedImageUrls;
-    if(Array.isArray(filter.ids))selected=selected.filter(j=>filter.ids.includes(j.id));
+    if(Array.isArray(filter.ids))selected=countsOnly?[]:selected.filter(j=>filter.ids.includes(j.id));
     if(Array.isArray(filter.imageUrls)){
       const requested=filter.imageUrls.map(value=>({original:String(value),normalized:httpUrl(value)}));
       const urls=new Set(requested.map(value=>value.normalized));selected=selected.filter(j=>urls.has(j.imageUrl));
       clearedImageUrls=[...new Set(requested.filter(value=>this.isClearedImage(value.normalized)).map(value=>value.original))];
     }
-    if(!Array.isArray(filter.ids)&&!Array.isArray(filter.imageUrls))selected=selected.sort((a,b)=>b.updatedAt-a.updatedAt).slice(0,50);
+    if(!Array.isArray(filter.ids)&&!Array.isArray(filter.imageUrls)){
+      selected=selected.sort((a,b)=>b.updatedAt-a.updatedAt).slice(0,50);
+      if(filter.summary===true){
+        // The settings panel prefers a running job within the same recent window as the full view.
+        const active=selected.find(job=>job.state==='running');
+        const failed=selected.find(job=>job.state==='failed');
+        const jobs=active?[{state:'running',stage:active.stage}]:failed?[{state:'failed',error:failed.error}]:[];
+        return {enabled,available,counts,jobs};
+      }
+    }
     return {enabled,available,paused:!enabled||!available,concurrency:this.concurrency,counts,total:all.length,clearedCount:this.cleared.size,...(clearedImageUrls?{clearedImageUrls}:{}),jobs:selected.map(j=>this.view(j,projection))};
   }
   enqueue(input,enabled){return this.mutate(async()=>{
@@ -156,11 +178,15 @@ export class ImageJobs {
     return {linked:true,job:this.view(job)};
   });}
   claim({workerId},enabled){return this.mutate(async()=>{
-    const available=await this.available();this.recoverJobs(enabled,available);
+    const available=await this.available(),hasExcluded=this.recoverJobs(enabled,available);
     if(!enabled||!available)return {enabled,available,job:null};
     if(typeof workerId!=='string'||!workerId||workerId.length>160)throw new Error('后台工作进程编号无效。');
     if([...this.jobs.values()].filter(j=>j.state==='running').length>=this.concurrency)return {enabled,available,job:null};
-    const job=[...this.jobs.values()].filter(j=>j.state==='queued'&&this.pageAllowed(j.pageUrl)&&j.retryAt<=this.now()).sort((a,b)=>a.createdAt-b.createdAt)[0];
+    // Keep excluded pages from consuming a clock read before the next queued job.
+    const eligible=hasExcluded
+      ? j=>this.pageAllowed(j.pageUrl)&&j.retryAt<=this.now()
+      : j=>j.retryAt<=this.now()&&this.pageAllowed(j.pageUrl);
+    const job=[...this.jobs.values()].filter(j=>j.state==='queued'&&eligible(j)).sort((a,b)=>a.createdAt-b.createdAt)[0];
     if(!job)return {enabled,available,job:null};
     Object.assign(job,{state:'running',stage:'后台获取图片',error:'',errorCode:'',workerId,leaseId:randomUUID(),leaseUntil:this.now()+this.leaseMs,updatedAt:this.now(),attempts:job.attempts+1,...(job.recovery?{recovery:{...job.recovery,status:'running',nextRetryAt:0}}:{})});
     this.save();return {enabled,available,job:{...job}};

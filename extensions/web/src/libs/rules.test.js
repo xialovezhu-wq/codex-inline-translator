@@ -110,6 +110,25 @@ describe("rules enabled state", () => {
     expect(rule.selector).toBe(".sub-rule");
   });
 
+  test("reads disabled patterns only for a matching subscription rule", async () => {
+    const url = "https://rules.example/main.json";
+    const settings = { injectRules: true, subrulesList: [{ url, selected: true }] };
+    getRulesWithDefault.mockResolvedValue([{ pattern: "*", selector: "p" }]);
+    loadOrFetchSubRules.mockResolvedValue([
+      { pattern: "example.com", selector: ".first" },
+      { pattern: "/post", selector: ".second" },
+    ]);
+    getDisabledSubRules.mockResolvedValue(["example.com"]);
+
+    const miss = await matchRule("https://other.test/", settings);
+    expect(miss.selector).toBe("p");
+    expect(getDisabledSubRules).not.toHaveBeenCalled();
+
+    const blocked = await matchRule("https://example.com/post", settings);
+    expect(getDisabledSubRules).toHaveBeenCalledWith(url);
+    expect(blocked.selector).toBe("p");
+  });
+
   test("skips disabled personal rules and falls back to global rules", async () => {
     getRulesWithDefault.mockResolvedValue([
       {

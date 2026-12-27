@@ -7,6 +7,15 @@ import {normalizePageRule,isPageExcluded,updatePageRules} from './page-exclusion
 import {createTranslationBridge} from './server.mjs';
 import {ImageJobs} from './image-jobs.mjs';
 
+test('empty exclusions skip URL conversion and immediately honor the first rule',t=>{
+ const rules=[],page=new URL('https://example.com/a#part');
+ const convert=t.mock.method(page,'toString');
+ assert.equal(isPageExcluded(rules,page),false);
+ assert.equal(convert.mock.callCount(),0);
+ rules.push(normalizePageRule('page','https://example.com/a'));
+ assert.equal(isPageExcluded(rules,page),true);
+});
+
 test('page and site scopes preserve query, ignore fragment, and do not match other origins',()=>{
  const rules=[normalizePageRule('page','https://example.com/a?q=1#part')];
  assert.equal(isPageExcluded(rules,'https://example.com/a?q=1#next'),true);
@@ -32,12 +41,18 @@ test('HTTP exclusions persist across restart and blocked translations never reac
  let state=(await request('state?pageUrl='+encodeURIComponent('https://example.com/a'))).data;
  assert.equal(state.enabled,false);assert.equal(state.globalEnabled,true);assert.equal(state.pageBlocked,true);
  assert.equal((await request('state?pageUrl='+encodeURIComponent('https://example.com/b'))).data.enabled,true);
+ const poll=async page=> (await request('state?fields=enabled&pageUrl='+encodeURIComponent(page))).data;
+ assert.deepEqual(await poll('https://example.com/a#part'),{enabled:false});
+ assert.deepEqual(await poll('https://example.com/b'),{enabled:true});
  const denied=await request('translate',{pageUrl:'https://example.com/a',items:[{id:'x',text:'hello'}]});
  assert.equal(denied.status,400);assert.match(denied.data.error,/此网页已设为不翻译/);
  await bridge.close();bridge=createTranslationBridge({root,client,imageCache:cache,port:0});({origin}=await bridge.start());
  assert.equal((await request('state')).data.excludedPages.length,1);
  await request('exclusions',{action:'remove',scope:'page',url:'https://example.com/a'});
  assert.equal((await request('state?pageUrl='+encodeURIComponent('https://example.com/a'))).data.enabled,true);
+ assert.deepEqual(await poll('https://example.com/a'),{enabled:true});
+ await request('enabled',{enabled:false});
+ assert.deepEqual(await poll('https://example.com/a'),{enabled:false});
  assert.equal((await request('exclusions',{action:'add',scope:'site',url:'bad-url'})).status,400);
  }finally{await bridge.close();rmSync(root,{recursive:true,force:true});}
 });

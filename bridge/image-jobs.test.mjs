@@ -62,6 +62,20 @@ test('visited pages are durable descriptors and completing them does not require
     assert.equal((await restored.snapshot(true)).total,2);
   }finally{h.close();}
 });
+test('recovery skips page checks for completed jobs but a new visit still respects exclusions',async()=>{
+  const h=setup();try{
+    const done=input('done'),pending=input('pending'),checked=[];
+    await h.queue.enqueue({items:[done,pending]},true);
+    const job=(await h.queue.claim({workerId:'worker'},true)).job;
+    await h.queue.complete({...job,outcome:'no-text'},true);
+    const restored=new ImageJobs({...h.options,pageAllowed:url=>{checked.push(url);return false;}});
+    const status=await restored.snapshot(true);
+    assert.deepEqual(checked,[pending.pageUrl]);
+    assert.equal(status.jobs.find(j=>j.id===job.id).state,'completed');
+    assert.equal(status.jobs.find(j=>j.pageUrl===pending.pageUrl).stage,'此网页已设为不翻译');
+    assert.equal((await restored.enqueue({items:[done]},true)).suppressed,1);
+  }finally{h.close();}
+});
 test('revisiting a completed cache hit updates memory without rewriting the durable job file',async()=>{
   const h=setup();try{
     await h.queue.enqueue({items:[input('cached-revisit')]},true);
@@ -207,6 +221,24 @@ test('rate limiting respects a minimum wait and explicit Retry-After across rest
     const restarted=new ImageJobs(h.options);assert.equal((await restarted.snapshot(true)).jobs[0].retryAt,failed.job.retryAt);
     h.advance(94999);assert.equal((await restarted.claim({workerId:'early'},true)).job,null);
     h.advance(1);assert.ok((await restarted.claim({workerId:'due'},true)).job);
+  }finally{h.close();}
+});
+
+test('a waiting retry needs only its recovery check and excluded pages consume no clock tick',async()=>{
+  const excluded=input('excluded'),waiting=input('waiting'),checks=[];let blocked=false;
+  const h=setup({pageAllowed:url=>{checks.push(url);return !blocked||url!==excluded.pageUrl;}});try{
+    await h.queue.enqueue({items:[excluded,waiting]},true);
+    const claim=async()=>(await h.queue.claim({workerId:'retry'},true)).job;
+    const first=await claim();await h.queue.fail({...first,error:'ECONNRESET',retryAfterMs:95000},true);
+    const second=await claim();
+    const {job:retry}=await h.queue.fail({...second,error:'ECONNRESET',retryAfterMs:90000},true);
+    checks.length=0;
+    assert.equal(await claim(),null);
+    assert.deepEqual(checks,[excluded.pageUrl,waiting.pageUrl]);
+    blocked=true;assert.equal(await claim(),null);
+    let time=retry.retryAt-1;h.queue.now=()=>time++;
+    assert.equal(await claim(),null);
+    assert.equal((await claim()).pageUrl,waiting.pageUrl);
   }finally{h.close();}
 });
 
@@ -581,5 +613,78 @@ test('invalidated no-text OCR is rechecked only when revisited, and survives res
     const claimed=(await restored.claim({workerId:'fresh'},true)).job;
     h.files.add('accurate-result');await restored.complete({...claimed,outcome:'translated',cacheKey:'accurate-result'},true);
     assert.equal((await restored.enqueue({items:[input('missed')]},true)).jobs[0].outcome,'translated');
+  }finally{h.close();}
+});
+
+test('settings summary keeps queue-wide counts and only the visible stage or error',async()=>{
+  const h=setup({concurrency:3});try{
+    const summary=(enabled=true)=>h.queue.snapshot(enabled,{summary:true});
+    assert.deepEqual(await summary(),{enabled:true,available:true,counts:{queued:0,running:0,completed:0,failed:0},jobs:[]});
+    await h.queue.enqueue({items:[input(1),input(2),input(3),input(4)]},true);
+    const first=(await h.queue.claim({workerId:'a'},true)).job;
+    const second=(await h.queue.claim({workerId:'b'},true)).job;
+    const bad=(await h.queue.claim({workerId:'c'},true)).job;
+    await h.queue.heartbeat({...first,stage:'first'},true);
+    await h.queue.heartbeat({...second,stage:'second'},true);
+    h.advance(1);
+    await h.queue.fail({...bad,error:'invalid image'},true);
+    // A newer failure does not take precedence over a running job. Tied jobs retain registration order.
+    assert.deepEqual(await summary(),{
+      enabled:true,available:true,counts:{queued:1,running:2,completed:0,failed:1},jobs:[{state:'running',stage:'first'}],
+    });
+    h.online(false);
+    const offline=await summary();
+    assert.deepEqual(offline,{enabled:true,available:false,counts:{queued:3,running:0,completed:0,failed:1},jobs:[{state:'failed',error:'invalid image'}]});
+    assert.deepEqual(await summary(false),{...offline,enabled:false});
+  }finally{h.close();}
+});
+
+test('settings summary only considers the newest 50 and never trims filtered status replies',async()=>{
+  const h=setup();try{
+    await h.queue.enqueue({items:[input(0)]},true);
+    const active=(await h.queue.claim({workerId:'active'},true)).job;
+    h.advance(1);
+    await h.queue.enqueue({items:Array.from({length:50},(_,i)=>input(i+1))},true);
+    const summary=await h.queue.snapshot(true,{summary:true});
+    assert.equal(summary.counts.running,1);
+    assert.deepEqual(summary.jobs,[]);
+    assert.equal((await h.queue.snapshot(true)).jobs.length,50);
+    for(const filter of [{ids:[active.id]},{imageUrls:[active.imageUrl]}]){
+      const full=await h.queue.snapshot(true,filter);
+      assert.equal(full.jobs[0].imageUrl,active.imageUrl);
+      assert.deepEqual(await h.queue.snapshot(true,{...filter,summary:true}),full);
+    }
+    h.advance(1);
+    await h.queue.heartbeat({...active,stage:'visible again'},true);
+    assert.deepEqual((await h.queue.snapshot(true,{summary:true})).jobs,[{state:'running',stage:'visible again'}]);
+  }finally{h.close();}
+});
+
+test('counts and summary snapshots skip position keys but preserve full filtered replies',async()=>{
+  const h=setup({concurrency:2});try{
+    await h.queue.enqueue({items:[input(1),input(2),input(3)]},true);
+    const active=(await h.queue.claim({workerId:'a'},true)).job;
+    const [,first,last]=h.queue.jobs.values();
+    let keyReads=0;
+    const key=first.id;
+    Object.defineProperty(first,'id',{get(){keyReads++;return key;}});
+    const counts={queued:2,running:1,completed:0,failed:0};
+    assert.deepEqual(await h.queue.snapshot(true,{ids:[]}),{
+      enabled:true,available:true,paused:false,concurrency:2,counts,total:3,clearedCount:0,jobs:[],
+    });
+    assert.deepEqual(await h.queue.snapshot(true,{summary:true}),{
+      enabled:true,available:true,counts,jobs:[{state:'running',stage:active.stage}],
+    });
+    assert.equal(keyReads,0);
+    const filtered=await h.queue.snapshot(true,{ids:[last.id],summary:true});
+    assert.equal(filtered.jobs[0].position,2);
+    assert.ok(keyReads>0);
+    await assert.rejects(h.queue.snapshot(true,{ids:[],imageUrls:['file:///private'],summary:true}),/地址无效/);
+    h.advance(101);
+    assert.equal((await h.queue.snapshot(true,{ids:[]})).counts.queued,3);
+    // A malformed persisted timestamp still fails the original queue ordering.
+    first.createdAt={toString:null};
+    await assert.rejects(h.queue.snapshot(true,{ids:[]}),TypeError);
+    await assert.rejects(h.queue.snapshot(true,{summary:true}),TypeError);
   }finally{h.close();}
 });

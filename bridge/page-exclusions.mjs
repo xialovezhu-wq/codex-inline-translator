@@ -10,6 +10,7 @@ export function normalizePageRule(scope, value) {
 export function isPageExcluded(rules, value) {
   if (!value) return false;
   try {
+    if (Array.isArray(rules) && rules.length === 0) return false;
     const page = normalizePageRule('page', value).url;
     const site = new URL(page).origin;
     return rules.some(rule => rule.scope === 'site' ? rule.url === site : rule.url === page);

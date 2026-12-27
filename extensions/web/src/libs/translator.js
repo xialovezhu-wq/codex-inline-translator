@@ -633,10 +633,12 @@ export class Translator {
     return count ? { count, nextOffset } : null;
   }
 
-  #findPlainTextLineEnd(source, offset) {
+  #findPlainTextLineEnd(source, offset, limit) {
+    // 多看一个码元，区分恰好装满的行和仍需按句拆分的长行。
+    const end = Math.min(source.length, offset + limit + 1);
     let cursor = offset;
 
-    while (cursor < source.length) {
+    while (cursor < end) {
       const char = source[cursor];
       if (char === "\r" || char === "\n") break;
       cursor++;
@@ -657,7 +659,7 @@ export class Translator {
       };
     }
 
-    const lineEnd = this.#findPlainTextLineEnd(source, offset);
+    const lineEnd = this.#findPlainTextLineEnd(source, offset, limit);
     const lineLength = lineEnd - offset;
 
     if (lineLength <= limit) {
@@ -2219,7 +2221,13 @@ export class Translator {
     if (!this.#isQueueProcessing) {
       this.#isQueueProcessing = true;
       scheduleIdle(() => {
-        this.#rescanQueue.forEach((t) => this.#rescanContainer(t));
+        let lastReadOnlyContainer;
+        for (const target of this.#rescanQueue) {
+          lastReadOnlyContainer = this.#rescanContainer(
+            target,
+            lastReadOnlyContainer
+          );
+        }
         this.#rescanQueue.clear();
         this.#isQueueProcessing = false;
       }, 100);
@@ -2227,16 +2235,26 @@ export class Translator {
   }
 
   // 处理“脏容器”
-  #rescanContainer(changedNode) {
+  #rescanContainer(changedNode, lastReadOnlyContainer) {
     // DOM 发生变化，按住翻译的区域单元缓存不再可靠，全部失效
     this.#holdUnitsCache = new WeakMap();
 
     const container = this.#findChangeContainer(changedNode);
-    if (!container) return;
+    if (!container || container === lastReadOnlyContainer) return container;
 
     this.#processedNodes.delete(container); // 删除处理状态，允许重新翻译
-    this.#cleanupAllTranslations(container);
-    this.#scanNode(container);
+    const restored = this.#cleanupAllTranslations(container);
+    const rootOnly = this.#scanNode(container);
+
+    // 恢复备份可能露出内层译文。高亮和立即翻译也会在扫描期间改写 DOM。
+    if (
+      rootOnly &&
+      !restored &&
+      !this.#transAllnow &&
+      this.#rule.highlightWords !== OPT_HIGHLIGHT_WORDS_BEFORETRANS
+    ) {
+      return container;
+    }
   }
 
   // 重新观察
@@ -2327,14 +2345,17 @@ export class Translator {
       this.#startObserveNode(rootNode);
     }
 
-    rootNode.querySelectorAll(this.#rule.selector).forEach((node) => {
+    const descendants = rootNode.querySelectorAll(this.#rule.selector);
+    descendants.forEach((node) => {
       if (!node.closest?.(this.#ignoreSelector)) {
         this.#startObserveNode(node);
       }
     });
+    return descendants.length === 0;
   }
 
-  // 寻找需要被监控的文本节点
+  // 仅扫描根节点时返回 true。新子节点在可见性回调前不会被重新观察，
+  // 此时略过父节点的重扫会改变二者的观察顺序和翻译分批。
   #scanNode(rootNode) {
     if (
       !Translator.isElementOrFragment(rootNode) ||
@@ -2345,8 +2366,7 @@ export class Translator {
     }
 
     if (this.#rule.autoScan === "false") {
-      this.#queryNode(rootNode);
-      return;
+      return this.#queryNode(rootNode);
     }
 
     const hasText = Translator.hasTextNode(rootNode);
@@ -2374,6 +2394,7 @@ export class Translator {
         }
       }
     }
+    return !hasBlock;
   }
 
   // 处理一个待翻译的节点
@@ -4027,9 +4048,11 @@ overflow-wrap: anywhere !important;`;
 
   // 清理节点下面所有译文dom
   #cleanupAllTranslations(root) {
-    this.#cleanupTranslationElements(
-      root.querySelectorAll(`.${Translator.KISS_CLASS.warpper}`)
+    const wrappers = root.querySelectorAll(
+      `.${Translator.KISS_CLASS.warpper}`
     );
+    this.#cleanupTranslationElements(wrappers);
+    return wrappers.length > 0;
   }
 
   // 清理子节点译文dom
