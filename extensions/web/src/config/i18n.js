@@ -5708,6 +5708,15 @@ export const I18N = {
     tr: `Kaydet`,
     vi: "Lưu",
   },
+  favorite_word_retry: {
+    zh: `收藏状态未知，点此重试`,
+    en: `Favorite status unknown. Retry`,
+    zh_TW: `收藏狀態未知，點此重試`,
+    ja: `保存状態が不明です。再確認`,
+    ko: `저장 상태를 알 수 없습니다. 다시 확인`,
+    tr: `Kayıt durumu bilinmiyor. Yeniden dene`,
+    vi: "Chưa rõ trạng thái lưu. Thử lại",
+  },
   favorite_word_lookup_loading: {
     zh: `正在查询释义…`,
     en: `Looking up definition…`,

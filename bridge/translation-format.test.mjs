@@ -11,6 +11,8 @@ test('shuffled model replies restore long and numeric application IDs to the cor
 test('unknown, missing, duplicate or empty translations fail before any replacement',()=>{
   const items=[{id:'original-a',text:'First'},{id:'original-b',text:'Second'}];
   const cases=[null,{}, {translations:{}}, {translations:[{id:'0',text:'一'}]}, {translations:[{id:'0',text:'一'},{id:'0',text:'二'}]}, {translations:[{id:'0',text:'一'},{id:'wrong',text:'二'}]}, {translations:[{id:'0',text:'一'},{id:1,text:'二'}]}, {translations:[{id:'0',text:'一'},{id:'1',text:'  '}]}, {translations:[{id:'0',text:'一'},{id:'1',text:42}]}];
+  // All expected IDs are present. Converting to a Map first would hide the duplicate.
+  cases.push({translations:[{id:'0',text:'一'},{id:'1',text:'二'},{id:'0',text:'覆盖'}]});
   for(const value of cases)assert.throws(()=>decodeTranslations(value,items),/未替换原文/);
 });
 

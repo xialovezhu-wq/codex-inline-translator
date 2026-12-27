@@ -41,6 +41,20 @@ test('a mixed batch reads and writes the original v3 JSON-array cache keys',asyn
   assert.deepEqual(await translateWithCache(options),[{id:'one',text:'甲'},{id:'two',text:'乙'}]);
   assert.deepEqual([...cache],[[key(first),'甲'],[key(second),'乙']]);
 });
+test('a preview cannot fill in a missing final translation or publish it to the cache',async()=>{
+  const previews=[];
+  let writes=0;
+  const draft=[{id:items[0].id,text:'在这里等。'},{id:items[1].id,text:'火车中午出发。'}];
+  const options=setup({onPartial:item=>previews.push(item),persist:async()=>{writes++;},
+    translate:async(_items,_settings,{onPartial})=>{
+      draft.forEach(onPartial);
+      return [draft[1]];
+    }});
+  await assert.rejects(translateWithCache(options));
+  assert.deepEqual(previews,draft);
+  assert.equal(writes,0);
+  assert.equal(options.cache.size,0);
+});
 test('invalid final IDs do not poison cache, and observer errors cannot fail valid translations',async()=>{
   const bad=setup({translate:async()=>[{id:items[0].id,text:'一'},{id:items[0].id,text:'二'}]});
   await assert.rejects(translateWithCache(bad));assert.equal(bad.cache.size,0);
@@ -85,6 +99,26 @@ test('concurrent model work remains parallel while serialized commits retain bot
   assert.deepEqual([...cache],[...snapshots[1]]);
 });
 
+test('a failed cache commit does not prevent an already queued translation from being saved',async()=>{
+  const cache=new Map(),entered=deferred(),release=deferred(),translated=deferred();
+  const first=translateWithCache(setup({cache,items:[items[0]],
+    translate:async()=>[{id:items[0].id,text:'甲'}],
+    persist:async()=>{entered.resolve();await release.promise;throw new Error('disk full');}
+  }));
+  const failed=assert.rejects(first,/disk full/);
+  await entered.promise;
+  let stored=new Map();
+  const second=translateWithCache(setup({cache,items:[items[1]],
+    translate:async()=>[{id:items[1].id,text:'乙'}],onPartial:translated.resolve,
+    persist:async candidate=>{stored=new Map(candidate);}
+  }));
+  await translated.promise;
+  release.resolve();
+  await Promise.all([failed,second]);
+  assert.deepEqual([...stored.values()],['乙']);
+  assert.deepEqual([...cache],[...stored]);
+});
+
 test('a request cancelled while waiting for another commit never persists its candidate',async()=>{
   const cache=new Map(),entered=deferred(),release=deferred(),controller=new AbortController();let saves=0;
   const persist=async()=>{saves++;entered.resolve();await release.promise;};
@@ -104,4 +138,20 @@ test('a slow commit does not block a different cache instance',async()=>{
   assert.deepEqual(await translateWithCache(second),[{id:items[1].id,text:'第二份'}]);
   assert.equal(first.cache.size,0);assert.equal(second.cache.size,1);
   release.resolve();await task;
+});
+
+test('duplicate concurrent misses reuse only successful content writes when explicitly enabled',async()=>{
+  for(const allowReuse of [false,true]){
+    const cache=new Map(),writes=[];
+    const request=(id,text)=>translateWithCache(setup({
+      cache,items:[{id,text:'same source'}],...(allowReuse?{skipUnchangedWrites:true}:{}),
+      translate:async()=>[{id,text}],
+      persist:next=>{writes.push([...next.values()]);if(writes.length===1)throw new Error('disk full');},
+    }));
+    const tasks=['甲','甲','甲','乙'].map((text,i)=>request(String(i),text));
+    await assert.rejects(tasks[0],/disk full/);
+    assert.deepEqual(await Promise.all(tasks.slice(1)),[[{id:'1',text:'甲'}],[{id:'2',text:'甲'}],[{id:'3',text:'乙'}]]);
+    assert.deepEqual(writes,allowReuse?[['甲'],['甲'],['乙']]:[['甲'],['甲'],['甲'],['乙']]);
+    assert.deepEqual([...cache.values()],['乙']);
+  }
 });

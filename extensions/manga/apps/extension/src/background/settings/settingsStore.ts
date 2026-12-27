@@ -189,18 +189,15 @@ async function readCommittedState(
   for (let attempt = 0; attempt < 3; attempt += 1) {
     head ??= await storageGet(extensionControlStateStorageKey) as ExtensionControlHead;
     if (!isControlHead(head)) return null;
-    const [translationKey, preferencesKey, credentialsKey] = sectionStorageKeys(head.generation);
-    const [translation, preferences, credentials, latestHead] = await Promise.all([
-      storageGet(translationKey),
-      storageGet(preferencesKey),
-      storageGet(credentialsKey),
-      storageGet(extensionControlStateStorageKey),
-    ]);
+    const keys = sectionStorageKeys(head.generation);
+    const values = await storageGet([...keys, extensionControlStateStorageKey]);
+    const latestHead = values[extensionControlStateStorageKey];
     if (!isControlHead(latestHead)) return null;
     if (latestHead.generation !== head.generation) {
       head = latestHead;
       continue;
     }
+    const [translation, preferences, credentials] = keys.map(key => values[key]);
     if (
       !isVersionedSection(translation)
       || !isVersionedSection(preferences)

@@ -81,6 +81,7 @@ test('local file rules accept encoded or literal Chinese paths, exclude only one
  const encoded=new URL(raw).href;
  const rule=normalizePageRule('page',raw+'#timer');
  assert.equal(rule.url,encoded);
+ assert.deepEqual(updatePageRules([],{action:'add',scope:'page',url:raw+'#timer'}),[rule]);
  assert.equal(isPageExcluded([rule],encoded+'#controls'),true);
  assert.equal(isPageExcluded([rule],'file:///Users/test/本地项目/other.html'),false);
  assert.throws(()=>normalizePageRule('site',raw),/仅这个网页/);

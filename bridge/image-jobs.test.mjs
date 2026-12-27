@@ -65,13 +65,17 @@ test('visited pages are durable descriptors and completing them does not require
 test('recovery skips page checks for completed jobs but a new visit still respects exclusions',async()=>{
   const h=setup();try{
     const done=input('done'),pending=input('pending'),checked=[];
-    await h.queue.enqueue({items:[done,pending]},true);
+    await h.queue.enqueue({items:[done,input('translated'),pending]},true);
     const job=(await h.queue.claim({workerId:'worker'},true)).job;
     await h.queue.complete({...job,outcome:'no-text'},true);
+    const translated=(await h.queue.claim({workerId:'worker'},true)).job;
+    h.files.add('translated-image');
+    await h.queue.complete({...translated,outcome:'translated',cacheKey:'translated-image'},true);
     const restored=new ImageJobs({...h.options,pageAllowed:url=>{checked.push(url);return false;}});
     const status=await restored.snapshot(true);
     assert.deepEqual(checked,[pending.pageUrl]);
     assert.equal(status.jobs.find(j=>j.id===job.id).state,'completed');
+    assert.equal(status.jobs.find(j=>j.id===translated.id).state,'completed');
     assert.equal(status.jobs.find(j=>j.pageUrl===pending.pageUrl).stage,'此网页已设为不翻译');
     assert.equal((await restored.enqueue({items:[done]},true)).suppressed,1);
   }finally{h.close();}
@@ -89,6 +93,9 @@ test('revisiting a completed cache hit updates memory without rewriting the dura
     const moved={...input('cached-revisit'),pageUrl:'https://reader.example/another-page'};
     await h.queue.enqueue({items:[moved]},true);assert.equal(saves,1);
     assert.equal(new ImageJobs(h.options).jobs.get(active.id).pageUrl,moved.pageUrl);
+    const policyOnly={...moved,referrerPolicy:'no-referrer'};
+    await h.queue.enqueue({items:[policyOnly]},true);
+    assert.equal(new ImageJobs(h.options).jobs.get(active.id).referrerPolicy,policyOnly.referrerPolicy);
   }finally{h.close();}
 });
 test('unchanged heartbeats renew the live lease without persistence while stage changes persist',async()=>{

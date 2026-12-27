@@ -277,7 +277,9 @@ export async function run(isUserscript = false) {
     }
 
     // 5.1. iframe 空内容拦截：默认允许 iframe 翻译，但空 iframe 不继续挂载后续脚本
-    if (isIframe && (isUserscript || typeof chrome === "undefined" || !chrome.runtime?.id) && !(await waitForIframeTranslatableText())) {
+    const hasAutomaticRuntime = () =>
+      !isUserscript && typeof chrome !== "undefined" && !!chrome.runtime?.id;
+    if (isIframe && !hasAutomaticRuntime() && !(await waitForIframeTranslatableText())) {
       return;
     }
 
@@ -297,14 +299,18 @@ export async function run(isUserscript = false) {
     // 7. 匹配当前网页专用的规则 (三级规则合并：个人 > 订阅 > 内置全局)
     const rule = await matchRule(href, setting);
     const favWords = await getFavWords(rule);
-    const usesFab = !isIframe && !isPdfDocument;
-    const fabConfig = usesFab ? { ...(await getFabWithDefault()) } : {};
-    // 名单命中时反转全局显隐：全局显示为黑名单，全局隐藏为白名单。
-    if (usesFab && isInBlacklist(href, fabConfig.hideExceptionList)) {
-      fabConfig.isHide = !fabConfig.isHide;
+    let codexAutomatic = hasAutomaticRuntime();
+    let fabConfig = {};
+    if (!isIframe && !isPdfDocument && !codexAutomatic) {
+      fabConfig = { ...(await getFabWithDefault()) };
+      // 名单命中时反转全局显隐：全局显示为黑名单，全局隐藏为白名单。
+      if (isInBlacklist(href, fabConfig.hideExceptionList)) {
+        fabConfig.isHide = !fabConfig.isHide;
+      }
+      // 读取偏好期间，扩展运行环境可能已恢复。
+      codexAutomatic = hasAutomaticRuntime();
     }
 
-    const codexAutomatic = !isUserscript && typeof chrome !== "undefined" && !!chrome.runtime?.id;
     if (codexAutomatic) {
       setting.codexAutomatic = true;
       Object.assign(rule, { transOpen: "false", transOnly: "true", fromLang: "auto", toLang: "zh-CN", autoScan: "true", hasShadowroot: "true", rootsSelector: "body", ignoreSelector: "svg, canvas, img, video, audio" });

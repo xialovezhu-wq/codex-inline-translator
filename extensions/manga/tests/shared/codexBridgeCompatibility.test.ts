@@ -10,13 +10,16 @@ function oldWorker(state:Record<string,unknown>) {
 describe('updated manga UI with the previous Chrome service worker',()=>{
  it('recovers a missing state reply without requiring a toolbar click or page refresh',async()=>{
   vi.useFakeTimers();
-  let delayed;
-  const sendMessage=vi.fn((message,reply)=>{delayed=reply;});
+  type Reply = (response: { ok: true; data: { enabled: boolean } }) => void;
+  const sendMessage = vi.fn<(message: { path: string }, reply: Reply) => void>();
   vi.stubGlobal('chrome',{runtime:{sendMessage}});
   const stalled=callCodex('state');
   const rejected=expect(stalled).rejects.toThrow('超时');
   await vi.advanceTimersByTimeAsync(10000);await rejected;
-  sendMessage.mockImplementation((message,reply)=>reply({ok:true,data:{enabled:true}}));
+  expect(sendMessage).toHaveBeenCalledOnce();
+  const [request, delayed] = sendMessage.mock.calls[0];
+  expect(request.path).toBe('state');
+  sendMessage.mockImplementation((_message,reply)=>reply({ok:true,data:{enabled:true}}));
   expect(await callCodex('state')).toEqual({enabled:true});
   delayed({ok:true,data:{enabled:false}});
   expect(sendMessage.mock.calls.some(([message])=>message.path==='cancel')).toBe(false);

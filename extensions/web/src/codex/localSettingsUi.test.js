@@ -53,7 +53,12 @@ test('settings markup is protected from both extension and browser translation',
 });
 
 test('periodic status refresh preserves unsaved choices and the same edit controls', async () => {
+  const form = document.getElementById('settings');
+  const fields = [...form.querySelectorAll('input, select')];
+  // A detached control still reports its last value.
+  const detached = () => fields.filter(field => !field.isConnected || field.form !== form);
   const controls = await boot();
+  expect(detached()).toEqual([]);
   const nodes = ['model', 'effort', 'tier'].map(id => document.getElementById(id));
   change('model', 'gpt-5.6-luna'); change('effort', 'high'); change('tier', 'fast');
   const direction = document.querySelector('[name="readingDirection"]');
@@ -64,6 +69,7 @@ test('periodic status refresh preserves unsaved choices and the same edit contro
   await controls.refresh();
   expect(nodes.map(node => node.value)).toEqual(['gpt-5.6-luna', 'high', 'fast']);
   expect(direction.value).toBe('rtl');
+  expect(detached()).toEqual([]);
   expect(document.getElementById('completed').textContent).toBe('42');
   nodes.forEach(node => expect(document.getElementById(node.id)).toBe(node));
   replacements.forEach(spy => expect(spy).not.toHaveBeenCalled());
@@ -73,7 +79,8 @@ test('periodic status refresh preserves unsaved choices and the same edit contro
 
 test('overlapping initial refreshes hydrate once and preserve edits made while model discovery is pending', async () => {
   let finishModels;
-  modelsReply = () => new Promise(resolve => { finishModels = resolve; });
+  const catalogReady = new Promise(resolve => { finishModels = resolve; });
+  modelsReply = () => catalogReady;
   const controls = await boot();
   change('model', 'gpt-5.6-luna');
   const direction = document.querySelector('[name="readingDirection"]');

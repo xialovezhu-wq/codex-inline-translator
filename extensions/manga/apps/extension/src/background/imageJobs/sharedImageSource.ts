@@ -6,8 +6,9 @@ export type ImageSourceJob = { imageUrl: string; pageUrl: string; referrerPolicy
 export type ImageSourcePriority = 'heavy' | 'probe';
 export type SharedImageSourceLease = { file: File; cacheKey: string; release(): void };
 export type AcquireImageSource = (job: ImageSourceJob, signal: AbortSignal, priority: ImageSourcePriority) => Promise<SharedImageSourceLease>;
+type ImageSourceData = Blob | { base64: string; contentType: string };
 export type SharedImageSourceDependencies = {
-  download(job: ImageSourceJob, signal: AbortSignal): Promise<{ base64: string; contentType: string }>;
+  download(job: ImageSourceJob, signal: AbortSignal): Promise<ImageSourceData>;
   hash?: (file: Blob, signal: AbortSignal) => Promise<string>;
   idleByteLimit?: number;
   idleTtlMs?: number;
@@ -148,9 +149,9 @@ export class SharedImageSource {
     entry.state = 'loading';
     try {
       const value = await boundedExecutionStage(async signal => {
-        let downloaded: { base64: string; contentType: string } | null = await this.dependencies.download(entry.job, signal);
+        let downloaded: ImageSourceData | null = await this.dependencies.download(entry.job, signal);
         if (signal.aborted) throw signal.reason;
-        const blob = base64ToBlob(downloaded.base64, downloaded.contentType);
+        const blob = 'base64' in downloaded ? base64ToBlob(downloaded.base64, downloaded.contentType) : downloaded;
         downloaded = null;
         const file = new File([blob], 'shared-original', { type: blob.type });
         const cacheKey = await (this.dependencies.hash ?? translatedImageCacheKey)(file, signal);

@@ -957,12 +957,12 @@ class LocalHistoryLifecycleImplementation implements LocalHistoryLifecycle {
     }
     try {
       const result = await this.dependencies.coordinator.withRead(batchId, async () => {
-        const inspection = await this.dependencies.history.inspect(batchId);
-        if (!inspection) throw new Error(`Local history batch not found: ${batchId}`);
+        const batch = await this.dependencies.history.get(batchId);
+        if (!batch) throw new Error(`Local history batch not found: ${batchId}`);
         return {
-          inspection,
+          batch,
           archive: await buildResultsZip(
-            inspection,
+            { batch },
             (reference) => this.dependencies.history.readAsset(reference),
           ),
         };
@@ -973,7 +973,7 @@ class LocalHistoryLifecycleImplementation implements LocalHistoryLifecycle {
         artifact: {
           kind: 'results',
           blob: result.archive.archive,
-          fileName: `${result.inspection.batch.createdAt.slice(0, 10)}-`
+          fileName: `${result.batch.createdAt.slice(0, 10)}-`
             + 'shinobu-results.zip',
           exportedCount: result.archive.exportedCount,
           omissions: result.archive.omissions,

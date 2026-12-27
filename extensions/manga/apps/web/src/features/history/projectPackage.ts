@@ -375,14 +375,18 @@ function parseManifest(data: Uint8Array): ProjectPackageManifest {
 }
 
 export async function buildResultsZip(
-  inspection: LocalHistoryInspection,
+  { batch }: Pick<LocalHistoryInspection, 'batch'>,
   readAsset: (reference: LocalHistoryAsset) => Promise<Blob | null>,
 ): Promise<ResultsZipArchive> {
   const files: AsyncZippable = {};
   const omissions: ResultsZipOmission[] = [];
-  for (const item of [...inspection.batch.items].sort((left, right) => left.order - right.order)) {
-    if (!item.result) continue;
-    const blob = await readAsset(item.result);
+  // Imported batches can be unsorted. Preserve which read error surfaces first.
+  const results = [];
+  for (const { id, order, result } of batch.items) {
+    if (result) results.push({ id, order, result, blob: await readAsset(result) });
+  }
+  for (const item of results.sort((left, right) => left.order - right.order)) {
+    const { blob } = item;
     if (!blob) {
       omissions.push({
         itemId: item.id,

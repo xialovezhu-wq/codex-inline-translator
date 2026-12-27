@@ -95,7 +95,7 @@ describe('automatic runtime lifecycle', () => {
     await settle();
     delete global.chrome.runtime;
     expect(stop).not.toThrow();
-    expect(event.removeListener).toHaveBeenCalled();
+    expect(event.removeListener).toHaveBeenCalledWith(event.addListener.mock.calls[0][0]);
     expect(manager.setAutomaticEnabled).toHaveBeenLastCalledWith(false);
   });
   test('extension invalidation stops polling once; a fresh context still translates', async () => {
