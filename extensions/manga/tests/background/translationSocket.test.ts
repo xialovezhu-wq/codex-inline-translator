@@ -140,3 +140,58 @@ describe('multiplexed local translation socket', () => {
     expect(vi.getTimerCount()).toBe(0);
   });
 });
+
+it('reserves HTTP capacity for control reads while the bridge handles OCR and both translation modes', async ({ onTestFinished }) => {
+  vi.useFakeTimers();
+  onTestFinished(() => { vi.unstubAllGlobals(); });
+  vi.stubGlobal('chrome', { runtime: {
+    sendNativeMessage(_host: string, _message: unknown, reply: (value: unknown) => void) {
+      reply({ origin: 'http://127.0.0.1:43187', token: 'test-local-capability' });
+    },
+  } });
+  const sockets: FakeSocket[] = [];
+  vi.stubGlobal('WebSocket', class extends FakeSocket {
+    constructor(url: string) { super(url); sockets.push(this); }
+  });
+  const http: string[] = [];
+  let finishOCR!: () => void;
+  const pending = new Promise<void>(resolve => { finishOCR = resolve; });
+  vi.stubGlobal('fetch', async (url: string) => {
+    const path = new URL(url).pathname;
+    http.push(path);
+    if (path === '/v1/ocr') await pending;
+    return { ok: true, json: async () => ({ enabled: true }) };
+  });
+
+  // Exercise the real bridge: isolated limiter and socket tests cannot detect a route bypass.
+  const { handleCodexMessage, localTranslationStream } = await import('../../apps/extension/src/codex/bridge');
+  const translations = Array.from({ length: 30 }, (_, i) => i % 2
+    ? localTranslationStream(body(i), new AbortController().signal, vi.fn())
+    : handleCodexMessage({ path: 'translate', body: body(i) }).then(reply => {
+        if (!reply.ok) throw new Error(reply.error);
+        return reply.data;
+      }));
+  const ocr = Array.from({ length: 30 }, (_, i) => handleCodexMessage({ path: 'ocr', body: { image: String(i) } }));
+  await vi.advanceTimersByTimeAsync(0);
+  expect(sockets).toHaveLength(1);
+  const socket = sockets[0]!;
+  socket.open();
+  socket.message({ type: 'ready' });
+  await vi.advanceTimersByTimeAsync(0);
+  expect(socket.starts()).toHaveLength(30);
+  expect(http).toEqual(Array(3).fill('/v1/ocr'));
+
+  const control = vi.fn();
+  void handleCodexMessage({ path: 'state' }).then(control);
+  await vi.advanceTimersByTimeAsync(0);
+  expect(control).toHaveBeenCalledWith({ ok: true, data: { enabled: true } });
+
+  finishOCR();
+  for (const frame of socket.starts()) done(socket, frame);
+  expect((await Promise.all(ocr)).every(reply => reply.ok)).toBe(true);
+  expect(http.filter(path => path === '/v1/ocr')).toHaveLength(30);
+  (await Promise.all(translations)).forEach((result, i) => {
+    expect(result).toMatchObject({ translations: [{ id: 'row-' + i }] });
+  });
+  socket.remoteClose();
+});

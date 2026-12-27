@@ -41,6 +41,20 @@ test('a mixed batch reads and writes the original v3 JSON-array cache keys',asyn
   assert.deepEqual(await translateWithCache(options),[{id:'one',text:'甲'},{id:'two',text:'乙'}]);
   assert.deepEqual([...cache],[[key(first),'甲'],[key(second),'乙']]);
 });
+test('a preview cannot fill in a missing final translation or publish it to the cache',async()=>{
+  const previews=[];
+  let writes=0;
+  const draft=[{id:items[0].id,text:'在这里等。'},{id:items[1].id,text:'火车中午出发。'}];
+  const options=setup({onPartial:item=>previews.push(item),persist:async()=>{writes++;},
+    translate:async(_items,_settings,{onPartial})=>{
+      draft.forEach(onPartial);
+      return [draft[1]];
+    }});
+  await assert.rejects(translateWithCache(options));
+  assert.deepEqual(previews,draft);
+  assert.equal(writes,0);
+  assert.equal(options.cache.size,0);
+});
 test('invalid final IDs do not poison cache, and observer errors cannot fail valid translations',async()=>{
   const bad=setup({translate:async()=>[{id:items[0].id,text:'一'},{id:items[0].id,text:'二'}]});
   await assert.rejects(translateWithCache(bad));assert.equal(bad.cache.size,0);
@@ -83,6 +97,26 @@ test('concurrent model work remains parallel while serialized commits retain bot
   assert.equal(maxPersisting,1);assert.deepEqual(snapshots.map(value=>value.size),[1,2]);
   assert.deepEqual([...snapshots[1].values()].sort(),['乙','甲'].sort());
   assert.deepEqual([...cache],[...snapshots[1]]);
+});
+
+test('a failed cache commit does not prevent an already queued translation from being saved',async()=>{
+  const cache=new Map(),entered=deferred(),release=deferred(),translated=deferred();
+  const first=translateWithCache(setup({cache,items:[items[0]],
+    translate:async()=>[{id:items[0].id,text:'甲'}],
+    persist:async()=>{entered.resolve();await release.promise;throw new Error('disk full');}
+  }));
+  const failed=assert.rejects(first,/disk full/);
+  await entered.promise;
+  let stored=new Map();
+  const second=translateWithCache(setup({cache,items:[items[1]],
+    translate:async()=>[{id:items[1].id,text:'乙'}],onPartial:translated.resolve,
+    persist:async candidate=>{stored=new Map(candidate);}
+  }));
+  await translated.promise;
+  release.resolve();
+  await Promise.all([failed,second]);
+  assert.deepEqual([...stored.values()],['乙']);
+  assert.deepEqual([...cache],[...stored]);
 });
 
 test('a request cancelled while waiting for another commit never persists its candidate',async()=>{

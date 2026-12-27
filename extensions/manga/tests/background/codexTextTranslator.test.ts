@@ -9,9 +9,13 @@ describe('partial translation versus final region commit',()=>{
   it('cannot promote existing partials when final items are missing, duplicated or unknown',async()=>{
     for(const translations of [[],[{id:'first',text:'等待'}],[{id:'first',text:'等待'},{id:'first',text:'出发'}],[{id:'first',text:'等待'},{id:'wrong',text:'出发'}]]){
       const previews:unknown[]=[];
-      mocks.stream.mockImplementation(async(_body,_signal,onPartial)=>{onPartial({id:'first',text:'预览'});return {translations};});
+      mocks.stream.mockImplementation(async(_body,_signal,onPartial)=>{
+        for(const {id} of regions)onPartial({id,text:'预览'});
+        return {translations};
+      });
       await expect(createCodexTextTranslator().translateRegions({regions,config:{} as never,onPartial:value=>previews.push(value)})).rejects.toThrow(/完整译文/);
-      expect(previews.length).toBe(1);
+      expect(previews).toHaveLength(regions.length);
+      expect(previews.at(-1)).toMatchObject([{id:'first',translatedText:'预览'},{id:'second',translatedText:'预览'}]);
     }
   });
   it('uses the validated final text and ignores a callback after stream completion',async()=>{
