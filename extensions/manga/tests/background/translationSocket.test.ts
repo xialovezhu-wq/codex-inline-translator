@@ -167,7 +167,10 @@ it('reserves HTTP capacity for control reads while the bridge handles OCR and bo
   const { handleCodexMessage, localTranslationStream } = await import('../../apps/extension/src/codex/bridge');
   const translations = Array.from({ length: 30 }, (_, i) => i % 2
     ? localTranslationStream(body(i), new AbortController().signal, vi.fn())
-    : handleCodexMessage({ path: 'translate', body: body(i) }).then(reply => reply.data));
+    : handleCodexMessage({ path: 'translate', body: body(i) }).then(reply => {
+        if (!reply.ok) throw new Error(reply.error);
+        return reply.data;
+      }));
   const ocr = Array.from({ length: 30 }, (_, i) => handleCodexMessage({ path: 'ocr', body: { image: String(i) } }));
   await vi.advanceTimersByTimeAsync(0);
   expect(sockets).toHaveLength(1);
@@ -187,6 +190,8 @@ it('reserves HTTP capacity for control reads while the bridge handles OCR and bo
   for (const frame of socket.starts()) done(socket, frame);
   expect((await Promise.all(ocr)).every(reply => reply.ok)).toBe(true);
   expect(http.filter(path => path === '/v1/ocr')).toHaveLength(30);
-  (await Promise.all(translations)).forEach((result, i) => expect(result.translations[0].id).toBe('row-' + i));
+  (await Promise.all(translations)).forEach((result, i) => {
+    expect(result).toMatchObject({ translations: [{ id: 'row-' + i }] });
+  });
   socket.remoteClose();
 });
