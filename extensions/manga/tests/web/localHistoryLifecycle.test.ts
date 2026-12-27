@@ -1,4 +1,5 @@
-import { describe, expect, it } from 'vitest';
+import { unzipSync } from 'fflate';
+import { describe, expect, it, vi } from 'vitest';
 import { createDefaultWebSettings } from '../../packages/shared-config/src';
 import {
   LocalHistory,
@@ -68,10 +69,11 @@ function manualScheduler() {
 
 async function setup() {
   const index = new MemoryLocalHistoryIndexAdapter();
+  const assets = new MemoryLocalHistoryAssetAdapter();
   const generatedIds = ['batch-1', 'batch-2'];
   const history = new LocalHistory(
     index,
-    new MemoryLocalHistoryAssetAdapter(),
+    assets,
     { now: () => new Date('2026-07-29T00:00:00.000Z') },
     { create: () => generatedIds.shift() ?? 'batch-fallback' },
   );
@@ -103,7 +105,7 @@ async function setup() {
     coordinator,
     workbench: workbench(),
   });
-  return { lifecycle, history, index, hub };
+  return { lifecycle, history, index, hub, assets, coordinator };
 }
 
 describe('local history lifecycle module', () => {
@@ -464,6 +466,51 @@ describe('local history lifecycle module', () => {
         omissions: [],
         blob: { type: 'application/zip' },
       },
+    });
+  });
+
+  it('reads each current result once without inspecting unrelated assets for the ZIP', async () => {
+    const { lifecycle, history, index, assets, coordinator } = await setup();
+    const updated = await history.updateItem('batch-1', 'image-1', {
+      status: 'done',
+      result: new Blob(['first']),
+    });
+    await lifecycle.request({ type: 'refresh' });
+
+    const item = updated.items[0];
+    const first = 'batch-1/items/0/result-new';
+    const second = 'batch-1/items/1/result';
+    item.result!.path = first;
+    updated.items.unshift({
+      ...item,
+      id: 'image-2',
+      order: 1,
+      result: { ...item.result!, path: second, fileName: 'second.png' },
+    });
+    await assets.put(first, new Blob(['later']));
+    await assets.put(second, new Blob(['other']));
+    coordinator.withRead = async (_batchId, read) => {
+      await index.put(updated);
+      return read();
+    };
+    const reads = vi.spyOn(assets, 'get');
+    const exported = await lifecycle.request({ type: 'export-results', batchId: 'batch-1' });
+    if (exported.status !== 'succeeded' || exported.type !== 'artifact-ready') {
+      throw new Error('Expected a result archive');
+    }
+    expect(reads.mock.calls).toEqual([[second], [first]]);
+    const files = unzipSync(new Uint8Array(await exported.artifact.blob.arrayBuffer()));
+    expect(Object.keys(files)).toEqual(['001-page.png', '002-second.png']);
+    expect(new TextDecoder().decode(files['001-page.png'])).toBe('later');
+
+    await assets.delete(item.original!.path);
+    await expect(lifecycle.request({
+      type: 'export-project',
+      batchId: 'batch-1',
+    })).resolves.toMatchObject({
+      status: 'failed',
+      operation: 'export-project',
+      cause: '部分损坏的历史不能导出项目包',
     });
   });
 
