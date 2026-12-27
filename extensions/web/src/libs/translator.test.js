@@ -1088,81 +1088,70 @@ describe("Translator rule styles", () => {
     expect(requestedTexts).toEqual([]);
   });
 
-  test("syncs translation-only mode after adopting restored wrappers", async () => {
-    document.body.innerHTML = `
-      <main id="root">
-        <h3>
-          <a href="/discussion/1">How to fix playback buttons?</a>
-          <kiss-translator class="kiss-translator-wrapper notranslate">
-            <br>
-            <font lang="zh-CN" class="kiss-translator-inner">Existing translation</font>
-          </kiss-translator>
-        </h3>
-      </main>
-    `;
-
+  async function checkAdoptedLink(link, transOnly) {
     const translator = createTranslator(
-      {
-        autoScan: "false",
-        selector: "h3",
-      },
+      { autoScan: "false", selector: "h3", transOnly },
       { minLength: 0 }
     );
-    await flushAsync();
+    const checkMode = async (mode) => {
+      await flushAsync();
+      const heading = document.querySelector("h3");
+      const links = heading.querySelectorAll("a");
+      expect(links).toHaveLength(mode === "true" ? 0 : 1);
+      expect(links.item(0)).toBe(mode === "true" ? null : link);
+      expect(link.textContent).toBe("How to fix playback buttons?");
+      expect(link.getAttribute("href")).toBe("/discussion/1");
+      expect(heading.textContent).toContain("Existing translation");
+      expect(apiTranslate).not.toHaveBeenCalled();
+    };
 
-    translator.updateRule({ transOnly: "true" });
-    await flushAsync();
+    // Check adoption itself before an explicit mode change can mask a stale DOM.
+    await checkMode(transOnly);
+    const otherMode = transOnly === "true" ? "false" : "true";
+    translator.updateRule({ transOnly: otherMode });
+    await checkMode(otherMode);
+    translator.updateRule({ transOnly });
+    await checkMode(transOnly);
+  }
 
-    expect(document.querySelector("h3 a")).toBeNull();
-    expect(document.querySelector("h3").textContent).toContain(
-      "Existing translation"
-    );
+  test.each(["false", "true"])(
+    "syncs translation-only mode after adopting restored wrappers (transOnly=%s)",
+    async (transOnly) => {
+      document.body.innerHTML = `
+        <main id="root">
+          <h3>
+            <a href="/discussion/1">How to fix playback buttons?</a>
+            <kiss-translator class="kiss-translator-wrapper notranslate">
+              <br>
+              <font lang="zh-CN" class="kiss-translator-inner">Existing translation</font>
+            </kiss-translator>
+          </h3>
+        </main>
+      `;
+      await checkAdoptedLink(document.querySelector("h3 a"), transOnly);
+    }
+  );
 
-    translator.updateRule({ transOnly: "false" });
-    await flushAsync();
-
-    expect(document.querySelector("h3 a")?.textContent).toBe(
-      "How to fix playback buttons?"
-    );
-    expect(apiTranslate).not.toHaveBeenCalled();
-  });
-
-  test("restores original nodes from template backup after transOnly turbo restore", async () => {
-    document.body.innerHTML = `
-      <main id="root">
-        <h3>
-          <kiss-translator class="kiss-translator-wrapper notranslate">
-            <br hidden>
-            <font lang="zh-CN" class="kiss-translator-inner">Existing translation</font>
-            <template class="kiss-translator-backup">
-              <a href="/discussion/1">How to fix playback buttons?</a>
-            </template>
-          </kiss-translator>
-        </h3>
-      </main>
-    `;
-
-    const translator = createTranslator(
-      {
-        autoScan: "false",
-        selector: "h3",
-        transOnly: "true",
-      },
-      { minLength: 0 }
-    );
-    await flushAsync();
-
-    expect(document.querySelector("h3 a")).toBeNull();
-    expect(apiTranslate).not.toHaveBeenCalled();
-
-    translator.updateRule({ transOnly: "false" });
-    await flushAsync();
-
-    expect(document.querySelector("h3 a")?.textContent).toBe(
-      "How to fix playback buttons?"
-    );
-    expect(apiTranslate).not.toHaveBeenCalled();
-  });
+  test.each(["true", "false"])(
+    "restores original nodes from template backup after transOnly turbo restore (transOnly=%s)",
+    async (transOnly) => {
+      document.body.innerHTML = `
+        <main id="root">
+          <h3>
+            <kiss-translator class="kiss-translator-wrapper notranslate">
+              <br hidden>
+              <font lang="zh-CN" class="kiss-translator-inner">Existing translation</font>
+              <template class="kiss-translator-backup">
+                <a href="/discussion/1">How to fix playback buttons?</a>
+              </template>
+            </kiss-translator>
+          </h3>
+        </main>
+      `;
+      const backup = document.querySelector("h3 template");
+      await checkAdoptedLink(backup.content.querySelector("a"), transOnly);
+    }
+  );
 
   test("does not query shadow roots inside KISS translator elements when scanAll is enabled", async () => {
     document.body.innerHTML = `
