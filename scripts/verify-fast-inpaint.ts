@@ -5,6 +5,7 @@ import { fileURLToPath } from 'node:url';
 import { createCanvas, loadImage } from '../extensions/manga/node_modules/canvas/index.js';
 import { nodePipelinePlatform as platform } from '../extensions/manga/benchmark/nodePipelinePlatform.ts';
 import { runInpaint } from '../extensions/manga/packages/image-pipeline/src/pipeline/inpaint.ts';
+import { mergeHorizontalBubbleLines } from '../extensions/manga/packages/image-pipeline/src/pipeline/mergeBubbleLines.ts';
 import type { TextRegion } from '../extensions/manga/packages/image-pipeline/src/types.ts';
 import type { ModelRuntime } from '../extensions/manga/packages/model-runtime/src/index.ts';
 
@@ -42,6 +43,29 @@ for (let p = 0; p < binary.length; p += 4) if (binary[p] > 127) {
   const expected = (p / 4) % 360 < 180 ? [237, 224, 196] : [24, 32, 43];
   for (let c = 0; c < 3; c++) assert.equal(pixels[p + c], expected[c]);
 }
+
+// The gap between two flat dialogue lines can contain artwork inside the merged box.
+const dialogue = createCanvas(128, 112), inkMask = createCanvas(dialogue.width, dialogue.height);
+const page = dialogue.getContext('2d'), ink = inkMask.getContext('2d');
+page.fillStyle = 'white';
+page.fillRect(0, 0, dialogue.width, dialogue.height);
+page.fillStyle = 'black';
+page.fillRect(24, 53, 80, 6);
+const background = snapshot(dialogue);
+const { width, height } = dialogue;
+const bubbleMask = { x: 0, y: 0, width, height, data: new Uint8Array(width * height).fill(1) };
+ink.fillStyle = 'white';
+const lines = [14, 74].map(y => {
+  page.fillRect(58, y + 4, 8, 16);
+  ink.fillRect(58, y + 4, 8, 16);
+  return { ...region(24, y, 80, 24), direction: 'h' as const, bubbleMask };
+});
+const merged = mergeHorizontalBubbleLines(lines);
+assert.equal(merged.length, 1);
+const erased = await runInpaint(dialogue, inkMask, platform, unavailable, merged);
+assert.equal(erased.method, 'local-fill');
+assert.deepEqual(snapshot(erased.canvas), background,
+  'Both lines should be erased without changing the artwork in the gap.');
 
 let calls = 0;
 const fake = {
