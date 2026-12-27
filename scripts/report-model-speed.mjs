@@ -1,11 +1,86 @@
-import{readFileSync,writeFileSync}from'node:fs';
-const r=JSON.parse(readFileSync('proofs/model-speed-benchmark.json','utf8'));
-const median=a=>[...a].sort((x,y)=>x-y)[Math.floor(a.length/2)];
-const rows=r.models.map(m=>{const runs=r.results.filter(x=>x.model===m.model&&x.status==='completed');return {...m,runs:runs.map(x=>x.elapsedMs/1000),medianSeconds:median(runs.map(x=>x.elapsedMs))/1000,firstChineseMedianSeconds:median(runs.map(x=>x.firstChineseMs))/1000,passedRuns:runs.filter(x=>Object.values(x.checks).every(Boolean)).length};}).sort((a,b)=>a.medianSeconds-b.medianSeconds);
-const summaries={scope:r.scope,commonConnectionStartupMs:r.initialConnectionMs,rows,fastestCompleteResponse:'gpt-5.5',recommendedForCompleteChinese:'gpt-5.6-sol',manualReview:{negationAndNumbers:'The reviewed first-run outputs preserve negation and quantities for all models.',gpt55:'Round 2 kept sign in untranslated inside the mixed-language sentence.',gpt54mini:'All three runs left English and/or Korean inside the mixed-language sentence; no Fast tier is advertised.',limits:'Three runs per model on one ten-item fixture, not a universal speed or quality guarantee.'}};
-writeFileSync('proofs/model-speed-summary.json',JSON.stringify(summaries,null,2));
-const table=rows.filter(x=>x.serviceTier==='fast').map(x=>`| ${x.displayName} | ${x.runs.map(t=>t.toFixed(2)).join(' / ')} | ${x.medianSeconds.toFixed(2)} | ${x.firstChineseMedianSeconds.toFixed(2)} | ${x.passedRuns}/3 |`).join('\n');
-const mini=rows.find(x=>x.model==='gpt-5.4-mini');
-const doc=`# 翻译模型速度实测\n\n测试日期：${r.startedAt} 至 ${r.completedAt}。\n\n## 方法\n\n通过当前机器官方 Codex 的 ChatGPT Pro 订阅调用；未使用 API Key 或 API 计费。候选模型来自当前订阅的模型目录，参照[官方 model/list 文档](https://developers.openai.com/codex/app-server#models)读取实际支持的强度和档位。排除用户已不可用的 GPT-5.3-Codex-Spark。\n\n每个模型统一最低可用推理强度 low；支持 Fast 的模型均请求 Fast，返回值验证为 priority。相同十段中英日韩及混合语言、HTML 包裹标签、否定句、数字文本，每个模型三次，按轮次轮换顺序并串行执行。未命中本工具的翻译结果缓存。\n\n“完整返回”从调用翻译连接程序开始，到收到并校验完整结果结束，包含身份/模型检查、临时任务创建、完整输出及收尾；不包含浏览器下载、OCR、图像修复或页面排队。共同的一次连接启动另计 ${(r.initialConnectionMs/1000).toFixed(2)} 秒。首中文时间不是可显示完整译图的时间。\n\n## low + Fast 结果（秒）\n\n| 模型 | 三次完整返回 | 中位数 | 首中文中位数 | 基础完整性检查 |\n|---|---:|---:|---:|---:|\n${table}\n\n## 无 Fast 的额外参考\n\nGPT-5.4-mini 在当前目录没有 Fast，因此不计入上面的同档排名。low + Standard 三次为 ${mini.runs.map(t=>t.toFixed(2)).join(' / ')} 秒，中位数 ${mini.medianSeconds.toFixed(2)} 秒；三次都在混合语言条目中留下英文或韩文。\n\n## 判断\n\n纯速度最快是 GPT-5.5，完整返回中位数 6.64 秒。但第 2 次把“请先 sign in”原样保留，未满足全中文要求。\n\n更适合当前工具的是 GPT-5.6 Sol low + Fast：完整返回中位数 6.91 秒，三次稳定在 6.73–7.10 秒，基础检查均通过。它比最快模型慢约 0.27 秒，比 Luna 中位数快约 0.60 秒。仅靠换模型不能把本地队列或图像修复的长等待消除。\n\n各模型第一轮的否定和数字语义人工核对正常；基础检查不等于完整质量保证。这里只测试一个十条样本，每个模型三次，网络/服务负载会波动，不应据此声称某个模型在所有翻译任务里最快。\n\n## 本地处理证据\n\nT9 中最近两份真实 Chrome 记录：文字识别/检测/排序约 0.95–1.22 秒，清字约 1.97–2.01 秒，模型翻译约 8.40–9.90 秒，检测、气泡和清字实际使用 WebGPU。记录未包含全部网页排队/原图下载时间。早先 1.9 秒仅为本地 OCR 实验，不是整页端到端。\n\n原始逐次数据：proofs/model-speed-benchmark.json。汇总：proofs/model-speed-summary.json。\n`;
-writeFileSync('MODEL_SPEED_RESULTS.md',doc);
-console.log(rows.map(x=>({model:x.model,tier:x.serviceTier,median:x.medianSeconds,passed:x.passedRuns})));
+import {readFileSync, writeFileSync} from 'node:fs';
+import {checkTranslations} from './model-speed-quality.mjs';
+
+const report = JSON.parse(readFileSync('proofs/model-speed-benchmark.json','utf8'));
+const {models, results, items, rounds} = report;
+if (!Number.isSafeInteger(rounds) || rounds < 1 || !Array.isArray(items) || !items.length) {
+  throw new Error('缺少有效的轮次数或评测输入。');
+}
+const validTime = ms => Number.isFinite(ms) && ms >= 0;
+const tier = value => value === 'priority' ? 'fast' : value;
+const matches = (expected, actual) => !!expected.model && !!expected.effort && !!expected.serviceTier &&
+  expected.model === actual?.model && expected.effort === actual.effort &&
+  tier(expected.serviceTier) === tier(actual.serviceTier);
+function medianSeconds(times) {
+  if (!times.length || !times.every(validTime)) return null;
+  const values = times.toSorted((a,b) => a-b);
+  const mid = Math.floor(values.length / 2);
+  return (values[mid] + values[values.length - mid - 1]) / 2000;
+}
+
+const rows = models.map(model => {
+  const trials = results.filter(t => matches(model,t));
+  const runs = trials.filter(t => t.status === 'completed' && validTime(t.elapsedMs) && matches(model,t.effective));
+  // Partial runs and duplicate round numbers must not reward a model for dropping a slow trial.
+  const complete = runs.length === rounds && trials.length === rounds &&
+    new Set(runs.map(t => t.round)).size === rounds &&
+    runs.every(t => Number.isInteger(t.round) && t.round >= 1 && t.round <= rounds);
+  const passedRuns = runs.filter(t => Object.values(checkTranslations(items,t.translations)).every(Boolean)).length;
+  return {
+    ...model, serviceTier:tier(model.serviceTier), complete, passedRuns,
+    runs:runs.map(t => t.elapsedMs / 1000),
+    medianSeconds:medianSeconds(runs.map(t => t.elapsedMs)),
+    firstChineseMedianSeconds:medianSeconds(runs.map(t => t.firstChineseMs <= t.elapsedMs ? t.firstChineseMs : null)),
+  };
+});
+
+const groups = new Map();
+for (const row of rows) {
+  const key = JSON.stringify([row.effort,row.serviceTier]);
+  if (!groups.has(key)) groups.set(key, []);
+  groups.get(key).push(row);
+}
+const comparisons = [...groups.values()].map(group => {
+  const {effort,serviceTier} = group[0];
+  const ranked = group.filter(row => row.complete).sort((a,b) => a.medianSeconds-b.medianSeconds);
+  return {effort,serviceTier,
+    fastestCompleteResponse:ranked[0]?.model ?? null,
+    recommendedForCompleteChinese:ranked.find(row => row.passedRuns === rounds)?.model ?? null,
+  };
+});
+const single = comparisons.length === 1 ? comparisons[0] : null;
+const summary = {
+  scope:report.scope, commonConnectionStartupMs:report.initialConnectionMs, rounds, rows, comparisons,
+  fastestCompleteResponse:single?.fastestCompleteResponse ?? null,
+  recommendedForCompleteChinese:single?.recommendedForCompleteChinese ?? null,
+};
+const seconds = n => n === null ? '—' : n.toFixed(2);
+const lines = [
+  '# 翻译模型速度实测','',
+  '时间范围 ' + (report.startedAt || '未记录') + ' 至 ' + (report.completedAt || '尚无完成记录') + '。',
+  '首次连接耗时 ' + (validTime(report.initialConnectionMs) ? seconds(report.initialConnectionMs / 1000) + ' 秒' : '未记录') + '。',
+  '每个模型按计划运行 ' + rounds + ' 轮，每轮 ' + items.length + ' 段。按请求的推理强度和核对过的服务档位分组。强度字段不能证明服务端实际采用该值。',
+  '计时范围为翻译请求至完整返回。下载、OCR、清字和排队另计。',
+  '仅统计完整返回且设置匹配的记录。缺轮、重复轮次、失败或实际设置不符均不参与排名。',
+  '首中文指首个含汉字的增量，可能来自说明文字。缺测或时间无效时以破折号标出。',
+  '基础检查使用本次输入和译文重新计算，涵盖编号、数字、原有中文、标签及混合片段残留。语义与阅读质量仍需人工核对。','',
+  '| 模型 | 强度 | 档位 | 完整返回（秒） | 中位数 | 首中文中位数 | 检查通过 | 可参与速度排名 |',
+  '|---|---|---|---|---|---|---|---|',
+];
+for (const row of rows) {
+  lines.push('| ' + [
+    row.displayName || row.model, row.effort, row.serviceTier, row.runs.map(seconds).join(' / ') || '—',
+    seconds(row.medianSeconds), seconds(row.firstChineseMedianSeconds), row.passedRuns + '/' + rounds,
+    row.complete ? '是' : '否',
+  ].join(' | ') + ' |');
+}
+lines.push('','## 分组结果','');
+for (const group of comparisons) {
+  lines.push('- ' + group.effort + ' / ' + group.serviceTier + '　完整返回最快 ' +
+    (group.fastestCompleteResponse ?? '无') + '，本次基础检查全通过者中最快 ' +
+    (group.recommendedForCompleteChinese ?? '无') + '。');
+}
+lines.push('','原始记录见 proofs/model-speed-benchmark.json，汇总见 proofs/model-speed-summary.json。','');
+writeFileSync('proofs/model-speed-summary.json',JSON.stringify(summary,null,2));
+writeFileSync('MODEL_SPEED_RESULTS.md',lines.join('\n'));
+console.log(comparisons);
