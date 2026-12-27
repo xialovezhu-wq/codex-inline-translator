@@ -1,5 +1,5 @@
 import {spawn, execFileSync} from 'node:child_process';
-import {existsSync, statSync} from 'node:fs';
+import {accessSync, constants, statSync} from 'node:fs';
 import {homedir} from 'node:os';
 import {join, delimiter} from 'node:path';
 import {createInterface} from 'node:readline';
@@ -18,8 +18,21 @@ export function childEnvironment(env = process.env) {
 }
 
 export function discoverCodex(explicit) {
-  const candidates = [explicit, '/Applications/ChatGPT.app/Contents/Resources/codex', '/Applications/Codex.app/Contents/Resources/codex', ...(process.env.PATH || '').split(delimiter).map(p => join(p, 'codex'))];
-  const path = candidates.find(p => p && existsSync(p));
+  const candidates = [
+    explicit,
+    '/Applications/ChatGPT.app/Contents/Resources/codex',
+    '/Applications/ChatGPT.app/Contents/Resources/codex-cli/CodexCLI.app/Contents/MacOS/codex',
+    '/Applications/Codex.app/Contents/Resources/codex',
+    ...(process.env.PATH || '').split(delimiter).map(p => join(p, 'codex')),
+  ];
+  const path = candidates.find(candidate => {
+    if (!candidate) return false;
+    try {
+      if (!statSync(candidate).isFile()) return false;
+      accessSync(candidate, constants.X_OK);
+      return true;
+    } catch { return false; }
+  });
   if (!path) throw new Error('未找到官方 Codex CLI。请安装或在设置中指定 Codex 可执行文件。');
   return path;
 }
