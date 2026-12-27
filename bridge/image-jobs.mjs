@@ -118,20 +118,73 @@ export class ImageJobs {
     const available=await this.available();this.recoverJobs(enabled,available);
     return this.snapshotView(enabled,available,filter);
   }
+  snapshotPositions(all,selected,running){
+    const visible=selected.length===all.length?null:new Set(selected.filter(job=>job.state==='queued'));
+    if(visible?.size===0)return null;
+    // Registration order is already stable for equal timestamps. Fall back to
+    // the original ordering for clock reversals or non-comparable timestamps.
+    const pending=all.filter(job=>job.state==='queued');
+    if(!pending.every((job,i)=>!i||pending[i-1].createdAt<=job.createdAt)){
+      pending.sort((a,b)=>a.createdAt-b.createdAt);
+    }
+    const positions=new Map();
+    for(let i=0;i<pending.length;i++){
+      const job=pending[i];
+      if(!visible||visible.has(job))positions.set(job.id,i+running);
+    }
+    return positions;
+  }
+  recentJobs(all){
+    const limit=50,tailStart=all.length-limit;
+    // Keep the original comparator's coercion and errors for older queue files.
+    const fullWindow=()=>all.toSorted((a,b)=>b.updatedAt-a.updatedAt).slice(0,limit);
+    if(tailStart<=0)return fullWindow();
+    // The heap root is the last qualifying job. Later registrations lose ties.
+    const oldestFirst=(a,b)=>a.time-b.time||b.index-a.index;
+    const heap=[];
+    for(let i=tailStart;i<all.length;i++){
+      const time=all[i].updatedAt;
+      if(!Number.isFinite(time))return fullWindow();
+      heap.push({time,index:i});
+    }
+    heap.sort(oldestFirst);
+    // Visit both ends of the remaining range to avoid repeated replacements
+    // in long ascending or descending runs. Every index is still considered.
+    let left=0,right=tailStart-1;
+    for(let step=0;step<tailStart;step++){
+      const i=step%2?right--:left++;
+      const time=all[i].updatedAt;
+      if(!Number.isFinite(time))return fullWindow();
+      const entry=heap[0];
+      if(time<entry.time||time===entry.time&&i>entry.index)continue;
+      // Replace the root and restore heap order along one path.
+      entry.time=time;entry.index=i;
+      let slot=0;
+      while(2*slot+1<limit){
+        let child=2*slot+1;
+        if(child+1<limit&&oldestFirst(heap[child+1],heap[child])<0)child++;
+        if(oldestFirst(entry,heap[child])<=0)break;
+        heap[slot]=heap[child];
+        slot=child;
+      }
+      heap[slot]=entry;
+    }
+    return heap.sort((a,b)=>oldestFirst(b,a)).map(entry=>all[entry.index]);
+  }
   snapshotView(enabled,available,filter={}){
-    const countsOnly=filter&&!Array.isArray(filter.imageUrls)&&(
-      Array.isArray(filter.ids)?filter.ids.length===0:filter.summary===true
-    );
-    const all=[...this.jobs.values()],projection=this.projection(all,!countsOnly),{counts}=projection;
+    const all=[...this.jobs.values()],projection=this.projection(all,false),{counts}=projection;
     let selected=all,clearedImageUrls;
-    if(Array.isArray(filter.ids))selected=countsOnly?[]:selected.filter(j=>filter.ids.includes(j.id));
+    if(Array.isArray(filter.ids)){
+      const ids=filter.ids.length?new Set(filter.ids):null;
+      selected=ids?selected.filter(j=>ids.has(j.id)):[];
+    }
     if(Array.isArray(filter.imageUrls)){
       const requested=filter.imageUrls.map(value=>({original:String(value),normalized:httpUrl(value)}));
       const urls=new Set(requested.map(value=>value.normalized));selected=selected.filter(j=>urls.has(j.imageUrl));
       clearedImageUrls=[...new Set(requested.filter(value=>this.isClearedImage(value.normalized)).map(value=>value.original))];
     }
     if(!Array.isArray(filter.ids)&&!Array.isArray(filter.imageUrls)){
-      selected=selected.sort((a,b)=>b.updatedAt-a.updatedAt).slice(0,50);
+      selected=this.recentJobs(all);
       if(filter.summary===true){
         // The settings panel prefers a running job within the same recent window as the full view.
         const active=selected.find(job=>job.state==='running');
@@ -140,6 +193,7 @@ export class ImageJobs {
         return {enabled,available,counts,jobs};
       }
     }
+    if(selected.length&&counts.queued&&!projection.positions)projection.positions=this.snapshotPositions(all,selected,counts.running);
     return {enabled,available,paused:!enabled||!available,concurrency:this.concurrency,counts,total:all.length,clearedCount:this.cleared.size,...(clearedImageUrls?{clearedImageUrls}:{}),jobs:selected.map(j=>this.view(j,projection))};
   }
   enqueue(input,enabled){return this.mutate(async()=>{
