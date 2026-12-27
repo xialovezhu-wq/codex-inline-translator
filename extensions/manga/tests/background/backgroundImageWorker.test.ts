@@ -1,8 +1,13 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
-import { base64ToBlob, blobToBase64, LocalPipelineRemoteError, type LocalPipelineResult } from '@shinobu/image-pipeline/protocol';
+import { ImagePipelineExecutionError } from '@shinobu/image-pipeline';
+import { PipelineStageError } from '../../packages/image-pipeline/src/pipeline/orchestrator';
+import type { PipelineArtifacts } from '../../packages/image-pipeline/src/types';
+import { PipelineHost } from '../../apps/extension/src/offscreen/pipelineHost';
+import { PipelineHostBroker } from '../../apps/extension/src/background/localPipeline/offscreenBroker';
+import { base64ToBlob, blobToBase64, LOCAL_PIPELINE_CLIENT_PORT, LocalPipelineRemoteError, type LocalPipelineResult } from '@shinobu/image-pipeline/protocol';
 import { holdNativeWorkerConnection } from '../../apps/extension/src/background/imageJobs/nativeWorkerKeepAlive';
 import { BackgroundImageWorker, type ClaimedImageJob, type BackgroundImageWorkerDependencies, type ImageJobGeneration } from '../../apps/extension/src/background/imageJobs/backgroundImageWorker';
-import type { RunLocalPipeline } from '../../apps/extension/src/shared/localPipelineClient';
+import { createLocalPipelineClient, type RunLocalPipeline } from '../../apps/extension/src/shared/localPipelineClient';
 import { createLocalExtensionPortPair } from '../../apps/extension/src/shared/localExtensionPort';
 import { defaultExtensionSettings, toPipelineConfig } from '../../apps/extension/src/shared/config';
 
@@ -208,6 +213,52 @@ describe('background-owned durable image jobs', () => {
     })]);
     expect(test.completed).toHaveLength(0);
     test.worker.stop();
+  });
+
+  it('passes a useful stage failure through host serialization, the broker and the worker, including legacy fallback', async () => {
+    const broker = new PipelineHostBroker({});
+    const connect = (name: string) => {
+      const [port, peer] = createLocalExtensionPortPair(name);
+      broker.handlePort(peer);
+      return port;
+    };
+    const stage = new PipelineStageError('translate', '翻译',
+      '流式连接断开；Authorization: Bearer test-only-marker', {} as PipelineArtifacts, 'runtime');
+    const readFailure = new PipelineStageError('load', '读取原图', '图片不完整', {} as PipelineArtifacts, 'image');
+    const readImageDimensions = vi.fn()
+      .mockRejectedValueOnce(Object.assign(new Error('读取尺寸失败', { cause: readFailure }), { retryable: false }))
+      .mockResolvedValue({ width: 1, height: 1 });
+    const prepareSource = vi.fn()
+      .mockRejectedValueOnce(new ImagePipelineExecutionError(stage.failure, stage))
+      .mockRejectedValueOnce(new ImagePipelineExecutionError({ ...stage.failure, diagnostics: undefined }));
+    const host = new PipelineHost({ reconnectOnDisconnect: false, connect }, {
+      platform: {
+        prepareSource, createCanvas: vi.fn(), createImage: vi.fn(), loadImage: vi.fn(),
+        createImageData: vi.fn(), registerFont: vi.fn(), waitForFonts: vi.fn(),
+      },
+      modelRuntime: {
+        readModel: vi.fn(), getSession: vi.fn(), run: vi.fn(), runImage: vi.fn(),
+        readTextResource: vi.fn(), releaseSession: vi.fn(), dispose: vi.fn(async () => {}),
+      },
+      readImageDimensions,
+      diagnostics: { emit: vi.fn(), emitAsync: vi.fn(async () => true) },
+    });
+    const test = harness(3, { runPipeline: createLocalPipelineClient(() => connect(LOCAL_PIPELINE_CLIENT_PORT)) });
+    try {
+      host.connect();
+      await test.worker.kick();
+      expect(prepareSource).toHaveBeenCalledTimes(2);
+      expect(test.failed).toMatchObject([
+        { id: 'job-0', error: expect.stringMatching(/读取原图失败.*图片不完整.*PIPELINE_STAGE_FAILED/), retryable: false },
+        { id: 'job-1', error: expect.stringMatching(/翻译失败.*流式连接断开.*PIPELINE_STAGE_FAILED/), retryable: false },
+        { id: 'job-2', error: expect.stringMatching(/翻译失败.*PIPELINE_STAGE_FAILED.*未返回具体原因/), retryable: false },
+      ]);
+      expect(JSON.stringify(test.failed)).not.toMatch(/test-only-marker|pipeline\.failure\.stage/);
+      expect(test.completed).toHaveLength(0);
+    } finally {
+      test.worker.stop();
+      await host.dispose();
+    }
   });
 
   it('uses a Chinese stage and error code when the remote envelope has only an i18n key', async () => {

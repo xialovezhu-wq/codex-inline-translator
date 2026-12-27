@@ -26,7 +26,7 @@ function harness(initial = [target('https://reader.test/1.jpg')], decodePreview?
   } as unknown as SiteAdapter;
   const transport = vi.fn<(path: string, body?: any) => Promise<any>>().mockResolvedValue({ enabled: true, available: true, jobs: [] });
   const status = { clear: vi.fn(), showJobs: vi.fn() };
-  const urlApi = { createObjectURL: vi.fn(() => 'blob:translated'), revokeObjectURL: vi.fn() };
+  const urlApi = { createObjectURL: vi.fn((_blob: Blob | MediaSource) => 'blob:translated'), revokeObjectURL: vi.fn() };
   let subscriptionOptions: ImageJobSubscriptionOptions;
   const subscription = { setImageUrls: vi.fn(), disconnect: vi.fn() };
   const client = new DurableImageJobs(adapter, { transport, status, pageUrl: () => 'https://reader.test/chapter/1', visible: () => true, urlApi, decodePreview, subscriptionFactory: options => { subscriptionOptions = options; return subscription; } });
@@ -256,6 +256,28 @@ function numberedUrls(h: ReturnType<typeof harness>) {
 }
 
 describe('push completion and progressive preview display', () => {
+  it('decodes both preview and saved bytes without mapping a string once per byte', async () => {
+    const bytes = Buffer.from([...Array(256).keys()]);
+    const image = bytes.toString('base64');
+    const h = harness();
+    numberedUrls(h);
+    h.transport.mockImplementation(async path => path === 'image-cache/get' ? { hit: true, image } : { enabled: true, jobs: [] });
+    h.client.start(); await settle();
+    const conversion = vi.spyOn(Uint8Array, 'from');
+    h.update(started());
+    const frame = preview();
+    h.update({ ...frame, preview: { ...frame.preview, image } }); await settle();
+    h.update({ type: 'job-completed', job: completed }); await settle();
+    expect(h.urlApi.createObjectURL).toHaveBeenCalledTimes(2);
+    expect(conversion.mock.calls.some(([source, map]) => typeof source === 'string' && typeof map === 'function')).toBe(false);
+    for (const [blob] of h.urlApi.createObjectURL.mock.calls) {
+      if (!(blob instanceof Blob)) throw new Error('Expected image data');
+      expect(blob.type).toBe('image/png');
+      expect(Buffer.from(await blob.arrayBuffer())).toEqual(bytes);
+    }
+    h.client.stop();
+  });
+
   it('applies completion immediately through T9 without waiting for the poll timer', async () => {
     vi.useFakeTimers();
     const h = harness();

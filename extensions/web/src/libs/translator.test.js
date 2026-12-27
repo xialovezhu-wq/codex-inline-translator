@@ -135,6 +135,53 @@ describe("Translator rule styles", () => {
     expect(document.getElementById("target").textContent).not.toContain("Settings");
   });
 
+  it("sends a mixed-language title to Codex as auto and restores the title on disable", async () => {
+    const title = "中文优先的标题里还有 Help";
+    document.title = title;
+    document.body.innerHTML = '<div id="root"></div>';
+    tryDetectLang.mockResolvedValue("zh-CN");
+    apiTranslate.mockResolvedValue({
+      trText: "中文优先的标题里还有 帮助",
+      isSame: false,
+    });
+    const translator = createTranslator(
+      { apiSlug: "CodexPro", transTitle: "true", fromLang: "auto" },
+      { transApis: [] }
+    );
+    await flushAsync();
+    expect(apiTranslate).toHaveBeenCalledWith(
+      expect.objectContaining({ text: title, fromLang: "auto", toLang: "zh-CN" })
+    );
+    expect(document.title).toBe("中文优先的标题里还有 帮助");
+    translator.disable();
+    expect(document.title).toBe(title);
+  });
+
+  it("does not discard foreign words in a Chinese hover target in Codex auto mode", async () => {
+    const source = "请点击此处查看 Settings";
+    document.body.innerHTML = '<main id="root"><p></p></main>';
+    const target = document.querySelector("#root p");
+    target.textContent = source;
+    tryDetectLang.mockResolvedValue("zh-CN");
+    createTranslator(
+      { apiSlug: "CodexPro", fromLang: "auto", transOpen: "false" },
+      {
+        transApis: [],
+        mouseHoverSetting: {
+          useMouseHover: true,
+          mouseHoverKey: [],
+          mouseHoverKey2: [],
+          displayMode: "bubble",
+        },
+      }
+    );
+    await hoverNode(target);
+    await flushAsync();
+    expect(apiTranslate).toHaveBeenCalledWith(
+      expect.objectContaining({ text: source, fromLang: "auto", toLang: "zh-CN" })
+    );
+  });
+
   it("aborts in-flight requests and ignores late results after disabling", async () => {
     document.body.innerHTML = '<div id="root"><p id="target">Hello world</p></div>';
     let resolve;
@@ -487,6 +534,42 @@ describe("Translator rule styles", () => {
     ).toBe(true);
     expect(wrapper).not.toBeNull();
     expect(wrapper.textContent).toBe("Translated mixed inline content");
+  });
+
+  test("sends visible link text, preserves its destination and restores the original anchor", async () => {
+    document.body.innerHTML =
+      '<main id="root"><p>Read <a href="/guide?lang=en#help"><em>Help Center</em></a> today</p></main>';
+    const target = document.querySelector("#root p");
+    const original = target.querySelector("a");
+    apiTranslate.mockImplementation(async ({ text }) => ({
+      trText: text.replace("Help Center", "帮助中心"),
+      isSame: false,
+    }));
+    const translator = createTranslator(
+      {
+        apiSlug: "CodexPro",
+        fromLang: "auto",
+        autoScan: "false",
+        selector: "#root p",
+        hasRichText: "true",
+        transOnly: "true",
+      },
+      { transApis: [] }
+    );
+    await flushAsync();
+    expect(apiTranslate).toHaveBeenCalledWith(
+      expect.objectContaining({
+        text: expect.stringMatching(/Read.*Help Center.*today/),
+        textFormat: "html",
+      })
+    );
+    const translated = target.querySelector("a");
+    expect(translated.textContent.trim()).toBe("帮助中心");
+    expect(translated.querySelector("em")).not.toBeNull();
+    expect(translated.getAttribute("href")).toBe("/guide?lang=en#help");
+    translator.disable();
+    expect(target.querySelector("a")).toBe(original);
+    expect(target.textContent).toBe("Read Help Center today");
   });
 
   test("keeps pre-translation highlights out of the translation request", async () => {
@@ -1005,81 +1088,71 @@ describe("Translator rule styles", () => {
     expect(requestedTexts).toEqual([]);
   });
 
-  test("syncs translation-only mode after adopting restored wrappers", async () => {
-    document.body.innerHTML = `
-      <main id="root">
-        <h3>
-          <a href="/discussion/1">How to fix playback buttons?</a>
-          <kiss-translator class="kiss-translator-wrapper notranslate">
-            <br>
-            <font lang="zh-CN" class="kiss-translator-inner">Existing translation</font>
-          </kiss-translator>
-        </h3>
-      </main>
-    `;
-
+  async function checkAdoptedLink(link, transOnly) {
     const translator = createTranslator(
-      {
-        autoScan: "false",
-        selector: "h3",
-      },
+      { autoScan: "false", selector: "h3", transOnly },
       { minLength: 0 }
     );
-    await flushAsync();
+    const checkMode = async (mode) => {
+      await flushAsync();
+      const heading = document.querySelector("h3");
+      const links = heading.querySelectorAll("a");
+      expect(links).toHaveLength(mode === "true" ? 0 : 1);
+      expect(links.item(0)).toBe(mode === "true" ? null : link);
+      expect(link.textContent).toBe("How to fix playback buttons?");
+      expect(link.getAttribute("href")).toBe("/discussion/1");
+      expect(heading.textContent).toContain("Existing translation");
+    };
 
-    translator.updateRule({ transOnly: "true" });
-    await flushAsync();
+    // Check adoption itself before an explicit mode change can mask a stale DOM.
+    await checkMode(transOnly);
+    const otherMode = transOnly === "true" ? "false" : "true";
+    translator.updateRule({ transOnly: otherMode });
+    await checkMode(otherMode);
+    translator.updateRule({ transOnly });
+    await checkMode(transOnly);
+  }
 
-    expect(document.querySelector("h3 a")).toBeNull();
-    expect(document.querySelector("h3").textContent).toContain(
-      "Existing translation"
-    );
+  test.each(["false", "true"])(
+    "syncs translation-only mode after adopting restored wrappers (transOnly=%s)",
+    async (transOnly) => {
+      document.body.innerHTML = `
+        <main id="root">
+          <h3>
+            <a href="/discussion/1">How to fix playback buttons?</a>
+            <kiss-translator class="kiss-translator-wrapper notranslate">
+              <br>
+              <font lang="zh-CN" class="kiss-translator-inner">Existing translation</font>
+            </kiss-translator>
+          </h3>
+        </main>
+      `;
+      await checkAdoptedLink(document.querySelector("h3 a"), transOnly);
+      expect(apiTranslate).not.toHaveBeenCalled();
+    }
+  );
 
-    translator.updateRule({ transOnly: "false" });
-    await flushAsync();
-
-    expect(document.querySelector("h3 a")?.textContent).toBe(
-      "How to fix playback buttons?"
-    );
-    expect(apiTranslate).not.toHaveBeenCalled();
-  });
-
-  test("restores original nodes from template backup after transOnly turbo restore", async () => {
-    document.body.innerHTML = `
-      <main id="root">
-        <h3>
-          <kiss-translator class="kiss-translator-wrapper notranslate">
-            <br hidden>
-            <font lang="zh-CN" class="kiss-translator-inner">Existing translation</font>
-            <template class="kiss-translator-backup">
-              <a href="/discussion/1">How to fix playback buttons?</a>
-            </template>
-          </kiss-translator>
-        </h3>
-      </main>
-    `;
-
-    const translator = createTranslator(
-      {
-        autoScan: "false",
-        selector: "h3",
-        transOnly: "true",
-      },
-      { minLength: 0 }
-    );
-    await flushAsync();
-
-    expect(document.querySelector("h3 a")).toBeNull();
-    expect(apiTranslate).not.toHaveBeenCalled();
-
-    translator.updateRule({ transOnly: "false" });
-    await flushAsync();
-
-    expect(document.querySelector("h3 a")?.textContent).toBe(
-      "How to fix playback buttons?"
-    );
-    expect(apiTranslate).not.toHaveBeenCalled();
-  });
+  test.each(["true", "false"])(
+    "restores original nodes from template backup after transOnly turbo restore (transOnly=%s)",
+    async (transOnly) => {
+      document.body.innerHTML = `
+        <main id="root">
+          <h3>
+            <kiss-translator class="kiss-translator-wrapper notranslate">
+              <br hidden>
+              <font lang="zh-CN" class="kiss-translator-inner">Existing translation</font>
+              <template class="kiss-translator-backup">
+                <a href="/discussion/1">How to fix playback buttons?</a>
+              </template>
+            </kiss-translator>
+          </h3>
+        </main>
+      `;
+      const backup = document.querySelector("h3 template");
+      await checkAdoptedLink(backup.content.querySelector("a"), transOnly);
+      expect(apiTranslate).not.toHaveBeenCalled();
+    }
+  );
 
   test("does not query shadow roots inside KISS translator elements when scanAll is enabled", async () => {
     document.body.innerHTML = `
