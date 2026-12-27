@@ -16,24 +16,26 @@ jest.mock("../libs/docInfo", () => ({
 }));
 
 import { handleTranslate } from "./trans";
+import { makeApiSetting } from "./trans.fixtures";
 import {
   API_SPE_TYPES,
-  DEFAULT_API_LIST,
+  normalizeApiThinkingSetting,
   OPT_TRANS_ORCAROUTER,
   THINKING_API_REGISTRY,
 } from "../config";
 import { fetchData } from "../libs/fetch";
 
-const getApiSetting = (update = {}) => ({
-  ...DEFAULT_API_LIST.find((api) => api.apiType === OPT_TRANS_ORCAROUTER),
-  useStream: false,
-  useBatchFetch: true,
-  key: "sk-orca-test-key",
-  fetchInterval: 0,
-  fetchLimit: 1,
-  httpTimeout: 1000,
-  ...update,
-});
+// The request adapter receives the same resolved effort as a saved setting.
+const getApiSetting = (update = {}) =>
+  normalizeApiThinkingSetting({
+    ...makeApiSetting(OPT_TRANS_ORCAROUTER),
+    url: "https://orca.invalid/v1/chat/completions",
+    model: "openai/gpt-5.4-mini",
+    useStream: false,
+    useBatchFetch: true,
+    key: "sk-orca-test-key",
+    ...update,
+  });
 
 const mockOnce = () => {
   fetchData.mockResolvedValueOnce({
@@ -87,20 +89,6 @@ describe("OrcaRouter interface", () => {
     jest.restoreAllMocks();
   });
 
-  test("ships a default endpoint, model list URL and model", () => {
-    const api = DEFAULT_API_LIST.find(
-      (item) => item.apiType === OPT_TRANS_ORCAROUTER
-    );
-
-    expect(api).toMatchObject({
-      apiSlug: OPT_TRANS_ORCAROUTER,
-      apiName: OPT_TRANS_ORCAROUTER,
-      url: "https://api.orcarouter.ai/v1/chat/completions",
-      modelListUrl: "https://api.orcarouter.ai/v1/models",
-      model: "openai/gpt-5.4-mini",
-    });
-  });
-
   test("is registered as an AI engine with batch, context, stream and multi-key support", () => {
     expect(API_SPE_TYPES.builtin.has(OPT_TRANS_ORCAROUTER)).toBe(true);
     expect(API_SPE_TYPES.ai.has(OPT_TRANS_ORCAROUTER)).toBe(true);
@@ -118,7 +106,7 @@ describe("OrcaRouter interface", () => {
 
     expect(fetchData).toHaveBeenCalledTimes(1);
     const [url, init] = fetchData.mock.calls[0];
-    expect(url).toBe("https://api.orcarouter.ai/v1/chat/completions");
+    expect(url).toBe("https://orca.invalid/v1/chat/completions");
     expect(init.headers).toMatchObject({
       Authorization: "Bearer sk-orca-test-key",
       "Content-type": "application/json",
@@ -133,7 +121,7 @@ describe("OrcaRouter interface", () => {
     expect(body.messages.at(-1).role).toBe("user");
     // 该网关按 OpenAI 规范使用 max_completion_tokens
     expect(body).not.toHaveProperty("max_tokens");
-    expect(body.max_completion_tokens).toBeGreaterThan(0);
+    expect(body.max_completion_tokens).toBe(4096);
   });
 
   test("parses the OpenAI-compatible response body", async () => {

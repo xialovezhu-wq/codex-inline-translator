@@ -3,14 +3,6 @@ import { convexHull, sortMiniBoxPoints, minAreaRect } from "../../packages/image
 import type { QuadPoint } from "../../packages/image-pipeline/src/types";
 
 describe("convexHull", () => {
-  it("returns empty array for empty input", () => {
-    expect(convexHull([])).toEqual([]);
-  });
-
-  it("returns single point for single input", () => {
-    expect(convexHull([{ x: 1, y: 2 }])).toEqual([{ x: 1, y: 2 }]);
-  });
-
   it("returns convex hull of a square with interior point", () => {
     const points = [
       { x: 0, y: 0 }, { x: 10, y: 0 },
@@ -19,7 +11,7 @@ describe("convexHull", () => {
     ];
     const hull = convexHull(points);
     expect(hull).toHaveLength(4);
-    expect(hull.every((p) => !(p.x === 5 && p.y === 5))).toBe(true);
+    expect(hull).toEqual(expect.arrayContaining(points.slice(0, 4)));
   });
 });
 

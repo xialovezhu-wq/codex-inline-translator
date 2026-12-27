@@ -20,8 +20,8 @@ jest.mock("../libs/docInfo", () => ({
 }));
 
 import { handleTranslate } from "./trans";
+import { makeApiSetting } from "./trans.fixtures";
 import {
-  DEFAULT_API_LIST,
   GEMINI_GENERATE_CONTENT_URL,
   GEMINI_INTERACTIONS_URL,
   OPT_TRANS_DEEPSEEK,
@@ -41,14 +41,9 @@ import { trustedTypesHelper } from "../libs/trustedTypes";
 import { clearMsgHistory } from "./history";
 
 const getApiSetting = (apiType) => ({
-  ...DEFAULT_API_LIST.find((api) => api.apiType === apiType),
+  ...makeApiSetting(apiType),
   useStream: true,
   useBatchFetch: true,
-  key: "test-key",
-  model: "test-model",
-  fetchInterval: 0,
-  fetchLimit: 1,
-  httpTimeout: 1000,
 });
 
 const getNobatchApiSetting = (update = {}) => ({
@@ -71,7 +66,7 @@ async function collectAsyncGenerator(generator) {
 
 describe("handleTranslate", () => {
   afterEach(() => {
-    clearMsgHistory(OPT_TRANS_GEMINI);
+    clearMsgHistory(getApiSetting(OPT_TRANS_GEMINI).apiSlug);
     jest.clearAllMocks();
     jest.restoreAllMocks();
   });
@@ -170,6 +165,7 @@ describe("handleTranslate", () => {
         glossary: "",
         apiSetting: {
           ...getApiSetting(OPT_TRANS_YANDEX),
+          url: "https://yandex.invalid/translate/v2/translate",
           folderId: "folder-id",
           useStream: false,
         },
@@ -178,7 +174,7 @@ describe("handleTranslate", () => {
     );
 
     expect(fetchData.mock.calls[0][0]).toBe(
-      "https://translate.api.cloud.yandex.net/translate/v2/translate"
+      "https://yandex.invalid/translate/v2/translate"
     );
     expect(fetchData.mock.calls[0][1].headers).toMatchObject({
       "Content-type": "application/json",
@@ -338,7 +334,7 @@ describe("handleTranslate", () => {
       stream: false,
       store: false,
       generation_config: {
-        max_output_tokens: expect.any(Number),
+        max_output_tokens: 4096,
         thinking_level: "low",
         temperature: 0.7,
       },
@@ -808,7 +804,7 @@ describe("handleTranslate", () => {
         glossary: "",
         apiSetting: {
           ...getApiSetting(OPT_TRANS_GEMINI),
-          url: GEMINI_GENERATE_CONTENT_URL,
+          url: "https://gemini.invalid/v1beta/models/{{model}}:generateContent",
           useStream: false,
           model: "gemini-2.5-flash",
           thinkingMode: "enabled",
@@ -818,7 +814,11 @@ describe("handleTranslate", () => {
       })
     );
 
-    const body = JSON.parse(fetchData.mock.calls[0][1].body);
+    const [url, init] = fetchData.mock.calls[0];
+    expect(url).toBe(
+      "https://gemini.invalid/v1beta/models/gemini-2.5-flash:generateContent"
+    );
+    const body = JSON.parse(init.body);
     expect(body.generationConfig.thinkingConfig).toEqual({
       thinkingBudget: -1,
     });
@@ -1376,13 +1376,7 @@ describe("gemini thinking effort clamp (#1048)", () => {
 
   test("keeps minimal for flash-lite models", async () => {
     fetchData.mockResolvedValueOnce({
-      status: "completed",
-      steps: [
-        {
-          type: "model_output",
-          content: [{ type: "text", text: "你好" }],
-        },
-      ],
+      candidates: [{ content: { parts: [{ text: "你好" }] } }],
     });
 
     await collectAsyncGenerator(

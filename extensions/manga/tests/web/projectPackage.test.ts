@@ -239,22 +239,22 @@ describe('project packages', () => {
       (reference) => history.readAsset(reference),
     )));
 
-    expect(() => validateProjectPackage(zipBlob({
+    await expect(() => validateProjectPackage(zipBlob({
       ...valid,
       '../escape.png': new Uint8Array([1]),
     }))).rejects.toThrow(/不允许的路径/u);
-    expect(() => validateProjectPackage(zipBlob({
+    await expect(() => validateProjectPackage(zipBlob({
       ...valid,
       'assets/0/payload.html': new Uint8Array([1]),
     }))).rejects.toThrow(/不允许的路径/u);
-    expect(() => validateProjectPackage(zipBlob({
+    await expect(() => validateProjectPackage(zipBlob({
       ...valid,
       'assets/99/result.png': new Uint8Array([1]),
     }))).rejects.toThrow(/未声明文件/u);
 
     const manifest = JSON.parse(new TextDecoder().decode(valid['manifest.json']));
     manifest.files.push(manifest.files[0]);
-    expect(() => validateProjectPackage(zipBlob({
+    await expect(() => validateProjectPackage(zipBlob({
       ...valid,
       'manifest.json': new TextEncoder().encode(JSON.stringify(manifest)),
     }))).rejects.toThrow(/重复路径/u);

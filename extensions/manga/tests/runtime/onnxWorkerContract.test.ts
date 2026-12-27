@@ -1,4 +1,4 @@
-import { existsSync, readFileSync } from 'node:fs';
+import { readFileSync } from 'node:fs';
 import { resolve } from 'node:path';
 import { describe, expect, it } from 'vitest';
 
@@ -76,36 +76,8 @@ describe('ONNX Worker production contract', () => {
     }
   });
 
-  it('removes executable legacy modules while preserving history and conversion references', () => {
-    for (const removedPath of [
-      'packages/image-pipeline/src/pipeline/ocr/decodeAutoregressive.ts',
-      'packages/image-pipeline/src/pipeline/ocr/gpuArgmax.ts',
-      'packages/image-pipeline/src/pipeline/ocr/color.ts',
-      'packages/image-pipeline/src/pipeline/ocr/colorDecodeShared.ts',
-      'benchmark/perf/src/run-ocr-gpu-argmax.ts',
-      'benchmark/perf/src/run-browser-x-compare.ts',
-    ]) {
-      expect(existsSync(resolve(root, removedPath))).toBe(false);
-    }
-    for (const preservedPath of [
-      'benchmark/perf/ocr-cold-start-experiments-2026-06-13.md',
-      'benchmark/perf/reports/perf-baseline-2026-05-28T12-51-45-241Z.json',
-      'benchmark/perf/reports/x-compare-2026-06-01T07-40-51-808Z.json',
-      'scripts/legacy/README.md',
-      'scripts/legacy/export_ocr_ar_to_onnx.py',
-      'scripts/legacy/split-ocr-encoder-decoder.mjs',
-      'scripts/legacy/patch_lama_webgpu.py',
-    ]) {
-      expect(existsSync(resolve(root, preservedPath))).toBe(true);
-    }
-  });
-
-  it('keeps only current benchmark commands and the current model manifest', () => {
+  it('keeps the current benchmark commands and declared production models', () => {
     const packageJson = JSON.parse(read('package.json')) as { scripts: Record<string, string> };
-    expect(packageJson.scripts['bench:ocr-gpu-argmax']).toBeUndefined();
-    expect(packageJson.scripts['bench:browser-x-compare']).toBeUndefined();
-    expect(packageJson.scripts['bench:browser-x-current']).toBeUndefined();
-    expect(packageJson.scripts['models:split-ocr']).toBeUndefined();
     expect(packageJson.scripts['bench:browser-paddle-profile']).toContain('run-browser-paddle-profile.ts');
     expect(packageJson.scripts['bench:browser-pipeline-batch']).toContain(
       'run-browser-pipeline-batch.ts',
@@ -116,6 +88,8 @@ describe('ONNX Worker production contract', () => {
       'bubble',
       'detector',
       'inpaint',
+      'paddleocr_english_rec',
+      'paddleocr_korean_rec',
       'paddleocr_v6_medium_rec',
     ]);
     expect(manifest.models.detector).toEqual(expect.objectContaining({

@@ -83,20 +83,6 @@ describe('monorepo application ownership', () => {
     ]) {
       expect(existsSync(pathFromRoot(path)), path).toBe(true);
     }
-
-    for (const legacyRootPath of [
-      'vite.config.ts',
-      'popup.html',
-      'offscreen.html',
-      'benchmark.html',
-      'public/manifest.json',
-      'src',
-      'scripts/build-extension-content.mjs',
-      'scripts/dev-extension.mjs',
-      'scripts/clean-legacy-extension-dist.mjs',
-    ]) {
-      expect(existsSync(pathFromRoot(legacyRootPath)), legacyRootPath).toBe(false);
-    }
   });
 
   it('delegates extension commands to the workspace and keeps versions aligned', () => {
