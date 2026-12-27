@@ -127,6 +127,32 @@ describe("vertical backfill at an automatic two-column break", () => {
     expect(fill(["あい", "うえお"], 3)).toEqual(["あいう", "えお"]);
   });
 
+  describe.each([64, 65, 117])("%i glyphs including the terminal stop", (length) => {
+    const cells = length - 1;
+    const parts: [string, string] = ["甲".repeat(cells), "。"];
+
+    it("pulls a glyph back from a full first column for an automatic break", () => {
+      const lines = fill(parts, cells);
+      expect(lines).toHaveLength(2);
+      expect(lines[1]).toMatch(/^甲+。$/u);
+    });
+
+    it("respects the second column when only two cells are available", () => {
+      expect(fill(parts, 2, false, cells)[1]).toBe("甲。");
+    });
+
+    it("keeps all text if a second glyph cannot fit, or the break was explicit", () => {
+      expect(fill(parts, 1, false, cells)).toEqual(parts);
+      expect(typeset(parts.join("\n"), cells, cells * cell)).toEqual(parts);
+    });
+  });
+
+  it("keeps adjacent punctuation together when undoing an automatic break", () => {
+    const parts: [string, string] = ["甲".repeat(100) + "！", "」"];
+    expect(fill(parts, 3, false, 101)[1]).toBe("甲！」");
+    expect(fill(parts, 2, false, 101)).toEqual(parts);
+  });
+
   it("preserves mixed runs, surrogate pairs and the full tail on long input", () => {
     const parts: [string, string] = ["𠀀在这里，", "明日出发".repeat(625) + "ABC12！？"];
     const original = Intl.Segmenter.prototype.segment;
@@ -140,6 +166,7 @@ describe("vertical backfill at an automatic two-column break", () => {
     try {
       fill(parts, 64);
       fill(["停，", "明日出发".repeat(625)], 3000, false, 2000);
+      fill(["甲".repeat(2500), "。"], 2500);
       expect(wordInputs).toEqual([]);
     } finally {
       probe.mockRestore();

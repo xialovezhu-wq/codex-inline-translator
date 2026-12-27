@@ -1148,6 +1148,22 @@ function canBreakVerticalPair(before: VerticalGlyph, after: VerticalGlyph): bool
   return !KINSOKU_NEND.has(before.displayText) && !KINSOKU_NSTART.has(after.displayText[0]);
 }
 
+// A hard split can already start with punctuation. Move only the shortest
+// legal suffix that fits, without segmenting the rest of a long column.
+function repairVerticalPairBreak(left: VColumn, right: VColumn, rightLimit: number): void {
+  if (canBreakVerticalPair(left.glyphs[left.glyphs.length - 1], right.glyphs[0])) return;
+  let movedHeight = 0;
+  for (let i = left.glyphs.length - 1; i > 0; i--) {
+    movedHeight += left.glyphs[i].advanceY;
+    if (right.height + movedHeight > rightLimit) break;
+    if (!canBreakVerticalPair(left.glyphs[i - 1], left.glyphs[i])) continue;
+    right.glyphs = left.glyphs.splice(i).concat(right.glyphs);
+    left.height -= movedHeight;
+    right.height += movedHeight;
+    break;
+  }
+}
+
 let hanWordSegmenter: Intl.Segmenter | undefined;
 
 // Only reconsider a short automatic pair that already fits in two physical
@@ -1282,8 +1298,9 @@ export function calcVerticalFromColumns(
       const firstColumn = segmentColumns[0];
       const currentColMaxHeight = perColumnMaxHeight?.(columns.length - 1) ?? maxHeight;
       const automaticPair = preferredColumns.length === 2 && segmentSource === 'split';
-      const handled = automaticPair && columns.length === 1 && segmentColumns.length === 1
-        && backfillHanPair(lastColumn, firstColumn, currentColMaxHeight, perColumnMaxHeight?.(1) ?? maxHeight);
+      const physicalPair = automaticPair && columns.length === 1 && segmentColumns.length === 1;
+      const nextLimit = physicalPair ? perColumnMaxHeight?.(1) ?? maxHeight : maxHeight;
+      const handled = physicalPair && backfillHanPair(lastColumn, firstColumn, currentColMaxHeight, nextLimit);
       if (!handled) {
         let moved = 0;
         let height = lastColumn.height;
@@ -1296,6 +1313,7 @@ export function calcVerticalFromColumns(
           lastColumn.height = height;
         }
         for (const glyph of firstColumn.glyphs.splice(0, moved)) lastColumn.glyphs.push(glyph);
+        if (physicalPair && moved === 0) repairVerticalPairBreak(lastColumn, firstColumn, nextLimit);
       }
       if (firstColumn.glyphs.length === 0) {
         segmentColumns.shift();
