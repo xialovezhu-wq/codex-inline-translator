@@ -19,7 +19,7 @@ export default function CodexPopup() {
       try {
         const page = await callCodex('active-page');
         const url = /^https?:\/\//.test(page.url) ? page.url : '';
-        const [nextState, nextQueue] = await Promise.all([callCodex(url ? `state?pageUrl=${encodeURIComponent(url)}` : 'state'), callCodex('image-jobs/status', {})]);
+        const [nextState, nextQueue] = await Promise.all([callCodex(url ? `state?pageUrl=${encodeURIComponent(url)}` : 'state'), callCodex('image-jobs/status', { ids: [] })]);
         if (live) setPageUrl(url);
         if (live) { setState(nextState); setQueue(nextQueue); setError(''); }
       } catch (failure) { if (live) setError(failure instanceof Error ? failure.message : String(failure)); }
