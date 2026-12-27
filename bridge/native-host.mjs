@@ -25,20 +25,58 @@ export function handleNativeMessage(message,connect=connectNativeHost){
 }
 
 export function serveNativeMessages({input=process.stdin,output=process.stdout,connect=connectNativeHost,onFatal=()=>process.exit(1)}={}){
-  let buffer=Buffer.alloc(0);
-  const respond=value=>{const data=Buffer.from(JSON.stringify(value)),header=Buffer.alloc(4);header.writeUInt32LE(data.length);output.write(Buffer.concat([header,data]));};
+  let buffer=Buffer.alloc(0), stopped=false, writing=0;
+  function detachOutput(){
+    output.off('error',writeFailed);
+    output.off('close',closed);
+  }
+  function stop(){
+    if(stopped)return;
+    stopped=true;
+    input.off('data',receive);
+    input.off('end',stop);
+    input.off('close',stop);
+    input.pause();
+    output.off('finish',stop);
+    // destroy(error) can queue an error event before stop() runs.
+    if(!writing&&!output.errored)detachOutput();
+  }
+  function closed(){stop();detachOutput();}
+  function writeFailed(error){
+    closed();
+    if(error.code!=='EPIPE')onFatal(error);
+  }
+  function respond(value){
+    if(stopped||input.destroyed||output.destroyed||output.writableEnded)return;
+    const data=Buffer.from(JSON.stringify(value)),header=Buffer.alloc(4);
+    header.writeUInt32LE(data.length);
+    writing++;
+    try{
+      output.write(Buffer.concat([header,data]),error=>{
+        // The stream emits 'error' after a failed write callback, even after EOF.
+        if(error)return;
+        writing--;
+        if(stopped&&!writing&&!output.errored)detachOutput();
+      });
+    }catch(error){writeFailed(error);}
+  }
   const receive=chunk=>{
     buffer=Buffer.concat([buffer,chunk]);
-    while(buffer.length>=4){
+    while(!stopped&&buffer.length>=4){
       const length=buffer.readUInt32LE();
-      if(length>1048576){input.off('data',receive);respond({error:'Native message too large'});onFatal();return;}
+      if(length>1048576){respond({error:'Native message too large'});stop();onFatal();return;}
       if(buffer.length<length+4)return;
       const raw=buffer.subarray(4,length+4);buffer=buffer.subarray(length+4);
       void (async()=>{try{respond(await handleNativeMessage(JSON.parse(raw),connect));}catch(error){respond({error:error.message});}})();
     }
   };
+  output.on('error',writeFailed);
+  output.once('close',closed);
+  output.once('finish',stop);
+  input.once('end',stop);
+  input.once('close',stop);
   input.on('data',receive);
-  return ()=>input.off('data',receive);
+  return stop;
 }
 
 if(process.argv[1]&&resolve(process.argv[1])===fileURLToPath(import.meta.url))serveNativeMessages();
