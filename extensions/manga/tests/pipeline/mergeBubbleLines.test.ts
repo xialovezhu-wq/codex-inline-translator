@@ -71,3 +71,56 @@ describe('horizontal dialogue in mixed bubbles', () => {
     expect(result[2]).toBe(blocks[2]);
   });
 });
+
+describe('separate dialogue in one detected bubble', () => {
+  it('retains distant replies after text-line merging and bubble matching', () => {
+    const lines = [line('Wait!', 10, 12), line('Why?', 10, 250)];
+    const blocks = mergeTextLines(lines, 360, 360);
+    expect(blocks.map(r => r.sourceText)).toEqual(lines.map(r => r.sourceText));
+    const result = matchInOneBubble(blocks);
+    expect(result.map(r => r.sourceText)).toEqual(lines.map(r => r.sourceText));
+    expect(result[0]).toBe(blocks[0]);
+    expect(result[1]).toBe(blocks[1]);
+  });
+
+  it.each([10, 20, 40])('uses the edge gap at line height %i, including its boundary', height => {
+    const a = line('top', 12, 8, 80, height);
+    const bottom = a.box.y + height;
+    const b = line('bottom', 12, bottom + 2 * height, 80, height);
+    expect(matchInOneBubble([b, a]).map(r => r.sourceText)).toEqual(['top\nbottom']);
+    const further = line('further', 12, b.box.y + 1, 80, height);
+    expect(matchInOneBubble([a, further]).map(r => r.sourceText)).toEqual(['top', 'further']);
+  });
+
+  it('keeps side-by-side conversations apart even with interleaved rows and a vertical column', () => {
+    const a = line('left', 12, 10);
+    const b = line('left reply', 12, 46);
+    const c = line('right', 228, 12);
+    const d = line('right reply', 228, 48);
+    const v: TextRegion = { ...line('縦', 152, 12, 20, 68), direction: 'v' };
+    const result = matchInOneBubble([d, v, b, a, c]);
+    expect(result.map(r => r.sourceText)).toEqual(['right\nright reply', '縦', 'left\nleft reply']);
+    expect(result[0].sourceLineGeometries?.map(g => g.box)).toEqual([c.box, d.box]);
+    expect(result[1]).toBe(v);
+    expect(result[2].sourceLineGeometries?.map(g => g.box)).toEqual([a.box, b.box]);
+  });
+
+  it('follows a continuous run of lines without extending it across a blank band', () => {
+    const run = [line('one', 12, 10), line('two', 12, 56), line('three', 12, 102)];
+    const other = line('independent', 12, 196);
+    const result = matchInOneBubble([run[2], other, run[0], run[1]]);
+    expect(result.map(r => r.sourceText)).toEqual(['one\ntwo\nthree', other.sourceText]);
+    expect(result[0].originalLineCount).toBe(run.length);
+    expect(result[1]).toBe(other);
+  });
+
+  it('measures spacing per line when both source blocks already contain several rows', () => {
+    const rows = [10, 32, 54, 132, 154, 176].map(y => line('row-' + y, 20, y, 100));
+    const blocks = mergeTextLines(rows, 360, 360);
+    expect(blocks.map(r => r.originalLineCount)).toEqual([3, 3]);
+    const result = matchInOneBubble(blocks);
+    expect(result.map(r => r.sourceText)).toEqual(blocks.map(r => r.sourceText));
+    expect(result[0].sourceLineGeometries).toEqual(blocks[0].sourceLineGeometries);
+    expect(result[1].sourceLineGeometries).toEqual(blocks[1].sourceLineGeometries);
+  });
+});
