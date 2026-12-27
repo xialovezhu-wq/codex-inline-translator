@@ -135,6 +135,53 @@ describe("Translator rule styles", () => {
     expect(document.getElementById("target").textContent).not.toContain("Settings");
   });
 
+  it("sends a mixed-language title to Codex as auto and restores the title on disable", async () => {
+    const title = "中文优先的标题里还有 Help";
+    document.title = title;
+    document.body.innerHTML = '<div id="root"></div>';
+    tryDetectLang.mockResolvedValue("zh-CN");
+    apiTranslate.mockResolvedValue({
+      trText: "中文优先的标题里还有 帮助",
+      isSame: false,
+    });
+    const translator = createTranslator(
+      { apiSlug: "CodexPro", transTitle: "true", fromLang: "auto" },
+      { transApis: [] }
+    );
+    await flushAsync();
+    expect(apiTranslate).toHaveBeenCalledWith(
+      expect.objectContaining({ text: title, fromLang: "auto", toLang: "zh-CN" })
+    );
+    expect(document.title).toBe("中文优先的标题里还有 帮助");
+    translator.disable();
+    expect(document.title).toBe(title);
+  });
+
+  it("does not discard foreign words in a Chinese hover target in Codex auto mode", async () => {
+    const source = "请点击此处查看 Settings";
+    document.body.innerHTML = '<main id="root"><p></p></main>';
+    const target = document.querySelector("#root p");
+    target.textContent = source;
+    tryDetectLang.mockResolvedValue("zh-CN");
+    createTranslator(
+      { apiSlug: "CodexPro", fromLang: "auto", transOpen: "false" },
+      {
+        transApis: [],
+        mouseHoverSetting: {
+          useMouseHover: true,
+          mouseHoverKey: [],
+          mouseHoverKey2: [],
+          displayMode: "bubble",
+        },
+      }
+    );
+    await hoverNode(target);
+    await flushAsync();
+    expect(apiTranslate).toHaveBeenCalledWith(
+      expect.objectContaining({ text: source, fromLang: "auto", toLang: "zh-CN" })
+    );
+  });
+
   it("aborts in-flight requests and ignores late results after disabling", async () => {
     document.body.innerHTML = '<div id="root"><p id="target">Hello world</p></div>';
     let resolve;
@@ -487,6 +534,42 @@ describe("Translator rule styles", () => {
     ).toBe(true);
     expect(wrapper).not.toBeNull();
     expect(wrapper.textContent).toBe("Translated mixed inline content");
+  });
+
+  test("sends visible link text, preserves its destination and restores the original anchor", async () => {
+    document.body.innerHTML =
+      '<main id="root"><p>Read <a href="/guide?lang=en#help"><em>Help Center</em></a> today</p></main>';
+    const target = document.querySelector("#root p");
+    const original = target.querySelector("a");
+    apiTranslate.mockImplementation(async ({ text }) => ({
+      trText: text.replace("Help Center", "帮助中心"),
+      isSame: false,
+    }));
+    const translator = createTranslator(
+      {
+        apiSlug: "CodexPro",
+        fromLang: "auto",
+        autoScan: "false",
+        selector: "#root p",
+        hasRichText: "true",
+        transOnly: "true",
+      },
+      { transApis: [] }
+    );
+    await flushAsync();
+    expect(apiTranslate).toHaveBeenCalledWith(
+      expect.objectContaining({
+        text: expect.stringMatching(/Read.*Help Center.*today/),
+        textFormat: "html",
+      })
+    );
+    const translated = target.querySelector("a");
+    expect(translated.textContent.trim()).toBe("帮助中心");
+    expect(translated.querySelector("em")).not.toBeNull();
+    expect(translated.getAttribute("href")).toBe("/guide?lang=en#help");
+    translator.disable();
+    expect(target.querySelector("a")).toBe(original);
+    expect(target.textContent).toBe("Read Help Center today");
   });
 
   test("keeps pre-translation highlights out of the translation request", async () => {
