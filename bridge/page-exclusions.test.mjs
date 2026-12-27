@@ -7,6 +7,15 @@ import {normalizePageRule,isPageExcluded,updatePageRules} from './page-exclusion
 import {createTranslationBridge} from './server.mjs';
 import {ImageJobs} from './image-jobs.mjs';
 
+test('empty exclusions skip URL conversion and immediately honor the first rule',t=>{
+ const rules=[],page=new URL('https://example.com/a#part');
+ const convert=t.mock.method(page,'toString');
+ assert.equal(isPageExcluded(rules,page),false);
+ assert.equal(convert.mock.callCount(),0);
+ rules.push(normalizePageRule('page','https://example.com/a'));
+ assert.equal(isPageExcluded(rules,page),true);
+});
+
 test('page and site scopes preserve query, ignore fragment, and do not match other origins',()=>{
  const rules=[normalizePageRule('page','https://example.com/a?q=1#part')];
  assert.equal(isPageExcluded(rules,'https://example.com/a?q=1#next'),true);
