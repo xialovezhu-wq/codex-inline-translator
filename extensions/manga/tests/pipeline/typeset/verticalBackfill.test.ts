@@ -82,6 +82,16 @@ describe("vertical backfill at an automatic two-column break", () => {
     expect(lines[1]).toContain("「明天」");
   });
 
+  it("moves a stranded ending back with its word only when the other side has room", () => {
+    expect(fill(["明天去学校", "。"], 5)[1]).toContain("学校。");
+    expect(fill(["明天去学校", "。"], 2, false, 5)).toEqual(["明天去学", "校。"]);
+  });
+
+  it("recognizes a word that straddles the supplied automatic split", () => {
+    const lines = fill(["明天去学", "校。"], 4);
+    expect(lines.some(line => line.includes("学校"))).toBe(true);
+  });
+
   it("keeps an explicit newline even when the first segment exceeds the source length", () => {
     const text = "明天去学校\n放学见";
     expect(typeset(text, 4, 150)).toEqual(text.split("\n"));
@@ -104,9 +114,17 @@ describe("vertical backfill at an automatic two-column break", () => {
     vi.stubGlobal("Intl", {});
     try {
       expect(fill(parts, 8, false, 4)).toEqual(parts);
+      expect(fill(["明天去学校", "。"], 5)[1]).toMatch(/^[^。]+。$/u);
     } finally {
       vi.unstubAllGlobals();
     }
+  });
+
+  it("checks punctuation even outside the short-word path", () => {
+    const long = fill(["甲".repeat(40), "乙".repeat(39) + "。"], 79);
+    expect(long[1]).toMatch(/^乙+。$/u);
+    expect(fill(["A组，", "明天。"], 5)[1]).toMatch(/^[^。]+。$/u);
+    expect(fill(["あい", "うえお"], 3)).toEqual(["あいう", "えお"]);
   });
 
   it("preserves mixed runs, surrogate pairs and the full tail on long input", () => {
