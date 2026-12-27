@@ -1,5 +1,5 @@
 import { globSync, readFileSync } from 'node:fs';
-import { dirname, resolve } from 'node:path';
+import { dirname, relative, resolve } from 'node:path';
 import ts from 'typescript';
 
 const root = resolve(import.meta.dirname, '..');
@@ -28,6 +28,26 @@ const host = ts.createSolutionBuilderHost({
   },
 });
 
+// Check the compiler's actual source set, not comments in generated bundles or string literals.
+const disabled = new Set();
+host.afterProgramEmitAndDiagnostics = builder => {
+  const program = builder.getProgram();
+  const options = program.getCompilerOptions();
+  if (options.noCheck) disabled.add(relative(root, options.configFilePath));
+  for (const file of program.getSourceFiles()) {
+    if (file.isDeclarationFile || program.isSourceFileFromExternalLibrary(file)) continue;
+    for (const { pos, end } of ts.getLeadingCommentRanges(file.text, 0) ?? []) {
+      if (/^\/\/\/?\s*@ts-nocheck(?:\s|:|$)/i.test(file.text.slice(pos, end))) {
+        disabled.add(relative(root, file.fileName));
+      }
+    }
+  }
+};
+
 // Keep separate DOM, worker and test ambient types while sharing one compiler process.
 console.log('Checking ' + projects.length + ' manga TypeScript projects');
 process.exitCode = ts.createSolutionBuilder(host, projects, { noEmit: true, force: true }).build();
+if (disabled.size) {
+  for (const file of disabled) console.error(file + ': file-wide type checking disabled');
+  process.exitCode = 1;
+}
