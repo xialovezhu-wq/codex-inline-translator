@@ -3,6 +3,7 @@ import assert from 'node:assert/strict';
 import {PassThrough} from 'node:stream';
 import {createInterface} from 'node:readline';
 import {CodexClient,DEFAULTS} from './codex.mjs';
+import {translateWithCache} from './translation-request.mjs';
 
 // No CLI, authentication, filesystem changes, or upstream calls in these tests.
 function fakeClient({deferStart=false}={}){
@@ -173,6 +174,55 @@ test('a commentary item cannot replace the answer of a delta-only turn',async()=
     completed(client,thread);
     assert.deepEqual(await task,[{id:'image-a',text:'第一句'},{id:'image-b',text:'第二句'}]);
   }
+});
+
+test('late commentary cannot be previewed or cached as the only answer',async()=>{
+  const client=fakeClient(),cache=new Map(),seen=[];let writes=0;
+  const task=translateWithCache({items:source(),settings:DEFAULTS,cache,translate:client.translate.bind(client),
+    persist:async()=>{writes++;},onPartial:item=>seen.push(item)});
+  const rejected=assert.rejects(task,/未替换原文/);
+  await tick();const thread=client.started[0].threadId;
+  client.receive({method:'item/completed',params:{threadId:thread,item:{id:'note',type:'agentMessage',phase:'commentary',text:'说明'}}});
+  delta(client,thread,json(),'note');
+  completed(client,thread);
+  await rejected;
+  assert.deepEqual(seen,[]);
+  assert.equal(cache.size,0);
+  assert.equal(writes,0);
+  assert.equal(client.started.length,1);
+});
+
+test('delta-only replies must come from one message, including on older clients without IDs',async()=>{
+  const text=json(),left=text.slice(0,9),right=text.slice(9);
+  async function reply(fragments){
+    const client=fakeClient(),task=client.translate(source(),DEFAULTS);
+    await tick();const threadId=client.started[0].threadId;
+    for(const [itemId,part] of fragments){
+      client.receive({method:'item/agentMessage/delta',params:{threadId,delta:part,...(itemId===null?{}:{itemId})}});
+    }
+    completed(client,threadId);
+    return task;
+  }
+  for(const id of [null,'a']){
+    const valid=await reply([[id,left],[id,right]]);
+    assert.deepEqual(valid.map(item=>item.text),['第一句','第二句']);
+  }
+  // Concatenating unrelated buffers in insertion order would produce valid JSON.
+  await assert.rejects(reply([['a',left],['b',right]]),/未替换原文/);
+  await assert.rejects(reply([[null,left],['message',right]]),/未替换原文/);
+  await assert.rejects(reply([['a',left.slice(0,4)],['b',right],['a',left.slice(4)]]),/未替换原文/);
+});
+
+test('interleaved previews never override a validated final message',async()=>{
+  const client=fakeClient(),seen=[];
+  const task=client.translate(source(),DEFAULTS,{onPartial:item=>seen.push(item.text)});
+  await tick();const thread=client.started[0].threadId;
+  delta(client,thread,'{','a');delta(client,thread,'{','b');
+  client.receive({method:'item/completed',params:{threadId:thread,item:{id:'answer',type:'agentMessage',phase:'final_answer',text:json()}}});
+  delta(client,thread,json('过期','过期'));
+  completed(client,thread);
+  assert.deepEqual((await task).map(item=>item.text),['第一句','第二句']);
+  assert.deepEqual(seen,['第一句','第二句']);
 });
 
 test('validated final text backfills only entries not previewed and ignores later deltas',async()=>{
