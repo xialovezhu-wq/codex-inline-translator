@@ -118,20 +118,52 @@ export class ImageJobs {
     const available=await this.available();this.recoverJobs(enabled,available);
     return this.snapshotView(enabled,available,filter);
   }
+  snapshotPositions(all,selected,running){
+    const visible=new Set(selected.filter(job=>job.state==='queued'));
+    if(!visible.size)return null;
+    // Registration order is already stable for equal timestamps. Fall back to
+    // the original ordering for clock reversals or non-comparable timestamps.
+    const pending=all.filter(job=>job.state==='queued');
+    if(!pending.every((job,i)=>!i||pending[i-1].createdAt<=job.createdAt)){
+      pending.sort((a,b)=>a.createdAt-b.createdAt);
+    }
+    const positions=new Map();
+    for(let i=0;i<pending.length;i++){
+      const job=pending[i];
+      if(visible.has(job))positions.set(job.id,i+running);
+    }
+    return positions;
+  }
+  recentJobs(all){
+    const limit=50,byUpdate=(a,b)=>b.updatedAt-a.updatedAt;
+    // Keep the original comparator's coercion and errors for older queue files.
+    if(all.length<=2*limit||!all.every(job=>Number.isFinite(job.updatedAt)))return all.toSorted(byUpdate).slice(0,limit);
+    // These windows are disjoint, so at least 50 jobs meet this cutoff.
+    // Any newer job can still qualify, including jobs in the middle.
+    const sample=all.slice(0,limit).concat(all.slice(-limit)).sort(byUpdate);
+    const cutoff=sample[limit-1].updatedAt;
+    let ties=0;
+    const candidates=all.filter(job=>{
+      if(job.updatedAt!==cutoff)return job.updatedAt>cutoff;
+      // Stable sorting would keep the earliest registrations among ties.
+      return ++ties<=limit;
+    });
+    return candidates.sort(byUpdate).slice(0,limit);
+  }
   snapshotView(enabled,available,filter={}){
-    const countsOnly=filter&&!Array.isArray(filter.imageUrls)&&(
-      Array.isArray(filter.ids)?filter.ids.length===0:filter.summary===true
-    );
-    const all=[...this.jobs.values()],projection=this.projection(all,!countsOnly),{counts}=projection;
+    const all=[...this.jobs.values()],projection=this.projection(all,false),{counts}=projection;
     let selected=all,clearedImageUrls;
-    if(Array.isArray(filter.ids))selected=countsOnly?[]:selected.filter(j=>filter.ids.includes(j.id));
+    if(Array.isArray(filter.ids)){
+      const ids=filter.ids.length?new Set(filter.ids):null;
+      selected=ids?selected.filter(j=>ids.has(j.id)):[];
+    }
     if(Array.isArray(filter.imageUrls)){
       const requested=filter.imageUrls.map(value=>({original:String(value),normalized:httpUrl(value)}));
       const urls=new Set(requested.map(value=>value.normalized));selected=selected.filter(j=>urls.has(j.imageUrl));
       clearedImageUrls=[...new Set(requested.filter(value=>this.isClearedImage(value.normalized)).map(value=>value.original))];
     }
     if(!Array.isArray(filter.ids)&&!Array.isArray(filter.imageUrls)){
-      selected=selected.sort((a,b)=>b.updatedAt-a.updatedAt).slice(0,50);
+      selected=this.recentJobs(all);
       if(filter.summary===true){
         // The settings panel prefers a running job within the same recent window as the full view.
         const active=selected.find(job=>job.state==='running');
@@ -140,6 +172,7 @@ export class ImageJobs {
         return {enabled,available,counts,jobs};
       }
     }
+    if(selected.length&&counts.queued&&!projection.positions)projection.positions=this.snapshotPositions(all,selected,counts.running);
     return {enabled,available,paused:!enabled||!available,concurrency:this.concurrency,counts,total:all.length,clearedCount:this.cleared.size,...(clearedImageUrls?{clearedImageUrls}:{}),jobs:selected.map(j=>this.view(j,projection))};
   }
   enqueue(input,enabled){return this.mutate(async()=>{
