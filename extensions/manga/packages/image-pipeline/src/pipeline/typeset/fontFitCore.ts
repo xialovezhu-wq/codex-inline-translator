@@ -1144,6 +1144,53 @@ export function calcVertical(
   return columns;
 }
 
+function canBreakVerticalPair(before: VerticalGlyph, after: VerticalGlyph): boolean {
+  return !KINSOKU_NEND.has(before.displayText) && !KINSOKU_NSTART.has(after.displayText[0]);
+}
+
+let hanWordSegmenter: Intl.Segmenter | undefined;
+
+// Only reconsider a short automatic pair that already fits in two physical
+// columns. Use glyph advances for fit and UTF-16 offsets for Intl boundaries.
+function backfillHanPair(left: VColumn, right: VColumn, leftLimit: number, rightLimit: number): boolean {
+  const totalHeight = left.height + right.height;
+  if (totalHeight <= leftLimit || left.glyphs.length + right.glyphs.length > 64) return false;
+  const glyphs = [...left.glyphs, ...right.glyphs];
+  const text = glyphs.map(glyph => glyph.sourceText).join("");
+  if (text.length > 128 || !/^[\p{Script=Han}\p{P}]+$/u.test(text) || !/\p{Script=Han}/u.test(text)) return false;
+
+  const boundaries = new Set<number>();
+  if (typeof Intl.Segmenter === "function") {
+    hanWordSegmenter ??= new Intl.Segmenter("zh", { granularity: "word" });
+    for (const part of hanWordSegmenter.segment(text)) boundaries.add(part.index);
+  }
+
+  let height = 0;
+  let offset = 0;
+  let best = 0;
+  let nearest = 0;
+  for (let i = 1; i < glyphs.length; i++) {
+    const before = glyphs[i - 1];
+    const after = glyphs[i];
+    height += before.advanceY;
+    offset += before.sourceText.length;
+    if (height > leftLimit) break;
+    if (totalHeight - height > rightLimit) continue;
+    if (!canBreakVerticalPair(before, after)) continue;
+    // Preserve the nearest legal break if no complete word fits or Intl is absent.
+    if (!nearest || Math.abs(i - left.glyphs.length) < Math.abs(nearest - left.glyphs.length)) nearest = i;
+    if (boundaries.has(offset)) best = i;
+  }
+  const split = best || nearest;
+  if (split && split !== left.glyphs.length) {
+    left.glyphs = glyphs.slice(0, split);
+    right.glyphs = glyphs.slice(split);
+    left.height = left.glyphs.reduce((sum, glyph) => sum + glyph.advanceY, 0);
+    right.height = totalHeight - left.height;
+  }
+  return true;
+}
+
 export function calcVerticalFromColumns(
   ctx: PipelineRenderingContext,
   preferredColumns: string[],
@@ -1225,21 +1272,30 @@ export function calcVerticalFromColumns(
       continue;
     }
 
+    const explicitPair = preferredColumns.length === 2 && preferredColumnSources?.[1] === 'model';
     const canFollowPrevious = hasOutput
       && columns.length > 0
+      && !explicitPair
       && (previousSegmentOverflowed || segmentSource === 'split');
     if (canFollowPrevious) {
       const lastColumn = columns[columns.length - 1];
       const firstColumn = segmentColumns[0];
-      while (firstColumn.glyphs.length > 0) {
-        const glyph = firstColumn.glyphs[0];
-        const currentColMaxHeight = perColumnMaxHeight ? perColumnMaxHeight(columns.length - 1) : maxHeight;
-        if (lastColumn.height + glyph.advanceY > currentColMaxHeight) {
-          break;
+      const currentColMaxHeight = perColumnMaxHeight?.(columns.length - 1) ?? maxHeight;
+      const automaticPair = preferredColumns.length === 2 && segmentSource === 'split';
+      const handled = automaticPair && columns.length === 1 && segmentColumns.length === 1
+        && backfillHanPair(lastColumn, firstColumn, currentColMaxHeight, perColumnMaxHeight?.(1) ?? maxHeight);
+      if (!handled) {
+        let moved = 0;
+        let height = lastColumn.height;
+        for (const [index, glyph] of firstColumn.glyphs.entries()) {
+          height += glyph.advanceY;
+          if (height > currentColMaxHeight) break;
+          const next = firstColumn.glyphs[index + 1];
+          if (automaticPair && next && !canBreakVerticalPair(glyph, next)) continue;
+          moved = index + 1;
+          lastColumn.height = height;
         }
-        firstColumn.glyphs.shift();
-        lastColumn.glyphs.push(glyph);
-        lastColumn.height += glyph.advanceY;
+        for (const glyph of firstColumn.glyphs.splice(0, moved)) lastColumn.glyphs.push(glyph);
       }
       if (firstColumn.glyphs.length === 0) {
         segmentColumns.shift();

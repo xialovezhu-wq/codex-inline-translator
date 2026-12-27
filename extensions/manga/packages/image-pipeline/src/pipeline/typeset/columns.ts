@@ -339,9 +339,13 @@ export type VerticalPreferredColumnsResult = {
 export function resolveVerticalPreferredColumns(region: TextRegion, translatedText: string): VerticalPreferredColumnsResult {
   const sourceColumns = resolveSourceColumns(region);
   const translatedColumns = resolveTranslatedColumns(region, translatedText);
-  if (translatedColumns.length === 0) {
+  // Keep an explicit pair intact. Otherwise carrying the first overflow into
+  // the second segment would erase the newline and mark it as an auto split.
+  const explicitPair = translatedColumns.length === 2 && translatedText.includes("\n")
+    && translatedColumns.map(column => column.text).join("\n") === splitColumns(translatedText).join("\n");
+  if (translatedColumns.length === 0 || explicitPair) {
     return {
-      columns: [],
+      columns: translatedColumns,
       sourceColumns,
       sourceColumnLengths: sourceColumns.map((column) => countTextLength(column)),
       singleColumnMaxLength: sourceColumns.length > 0
