@@ -262,5 +262,15 @@ export function mergeTextLines(regions: TextRegion[], width: number, height: num
   const groups = mergeTextRegions(quads, width, height);
 
   // Build output TextRegion[]
-  return groups.map((group) => buildMergedRegion(group));
+  return groups.map((group) => {
+    const merged = buildMergedRegion(group);
+    // Every edge respects mask identity. A merged box center can lie in a
+    // different bubble, so inherit the common owner from a constituent line.
+    const line = regions[group.quads[0].originalIndex];
+    if (line.bubbleMask) {
+      merged.bubbleMask = line.bubbleMask;
+      merged.bubbleBox = line.bubbleBox && { ...line.bubbleBox };
+    }
+    return merged;
+  });
 }

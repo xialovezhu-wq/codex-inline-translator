@@ -299,7 +299,7 @@ function cloneRegionQuad(quad: RegionQuad): RegionQuad {
   return quad.map((point) => ({ ...point })) as RegionQuad;
 }
 
-function cloneTextRegions(regions: TextRegion[]): TextRegion[] {
+function cloneTextRegions(regions: TextRegion[], includeBubbleBox = true): TextRegion[] {
   return regions.map((region) => {
     return {
       ...region,
@@ -313,7 +313,7 @@ function cloneTextRegions(regions: TextRegion[]): TextRegion[] {
         box: { ...geometry.box },
         quad: geometry.quad ? cloneRegionQuad(geometry.quad) : undefined,
       })),
-      bubbleBox: region.bubbleBox ? { ...region.bubbleBox } : undefined,
+      bubbleBox: includeBubbleBox && region.bubbleBox ? { ...region.bubbleBox } : undefined,
       // Stage snapshots are diagnostics, not render inputs. Retaining masks here
       // multiplies memory without adding useful inspection data.
       bubbleMask: undefined,
@@ -755,25 +755,31 @@ export async function runPipeline(
   report(onProgress, "merge", "合并文本行");
   try {
     const t0 = performance.now();
+    if (detectedBubbles.length > 0) {
+      // Match each OCR line before the geometry graph can join different speakers.
+      latestRegions = latestRegions.map(region => ({ ...region }));
+      matchRegionsToBubbles(latestRegions, detectedBubbles);
+    }
     latestRegions = mergeTextLines(latestRegions, image.naturalWidth, image.naturalHeight);
-    stageRegions.merged = cloneTextRegions(latestRegions);
+    // Keep this intermediate snapshot geometry-only until horizontal bubble grouping.
+    stageRegions.merged = cloneTextRegions(latestRegions, false);
     stageTimings.push({ stage: "merge", label: "合并文本行", durationMs: performance.now() - t0 });
   } catch (error) {
     throw new PipelineStageError("merge", "文本行合并", toErrorDetail(error), buildArtifacts(), "image", error);
   }
 
   if (detectedBubbles.length > 0) {
-    const matchResult = matchRegionsToBubbles(latestRegions, detectedBubbles);
+    const unmatchedRegionIds = latestRegions.filter(region => !region.bubbleMask).map(region => region.id);
     if (config.sourceLang !== 'ja') {
       latestRegions = mergeHorizontalBubbleLines(latestRegions);
       stageRegions.merged = cloneTextRegions(latestRegions);
     }
-    if (matchResult.unmatchedCount > 0) {
+    if (unmatchedRegionIds.length > 0) {
       // Narration and sound effects legitimately have no speech bubble. Keep the
       // diagnostic, and continue using detected text geometry without a console error.
       logPipelineStage(options.observer, config, 'pipeline.bubble', '部分文字没有气泡，按文本区域继续排版', {
-        unmatchedCount: matchResult.unmatchedCount,
-        unmatchedRegionIds: matchResult.unmatchedRegionIds,
+        unmatchedCount: unmatchedRegionIds.length,
+        unmatchedRegionIds,
       });
     }
   }
