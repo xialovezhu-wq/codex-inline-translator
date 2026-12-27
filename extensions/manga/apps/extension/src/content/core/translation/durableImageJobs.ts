@@ -288,6 +288,11 @@ export class DurableImageJobs {
     if (lastMiss !== undefined && Date.now() - lastMiss < 10000) return;
     const epoch = this.epoch;
     const generation = this.started.get(job.imageUrl)?.generation;
+    // Retranslation can replace bytes without changing either the job ID or cache key.
+    const version = this.cacheVersion(job);
+    const isCurrent = (latest: DurableImageJob | undefined) => latest?.state === 'completed'
+      && this.epoch === epoch && this.started.get(job.imageUrl)?.generation === generation
+      && this.cacheVersion(latest) === version;
     this.loading.add(job.imageUrl);
     const requestedAt = performance.now();
     try {
@@ -295,9 +300,8 @@ export class DurableImageJobs {
       if (this.stopped || epoch !== this.epoch || !this.visible || this.enabled !== true) return;
       // Re-read the adapter after the await: the same IMG may now represent another page.
       const targets = this.adapter.findImages().filter(target => target.originalUrl === job.imageUrl);
-      if (!targets.length) return;
+      if (!targets.length || !isCurrent(this.jobs.get(job.imageUrl))) return;
       const image = reply.image ?? reply.imageBase64;
-      if (generation !== this.started.get(job.imageUrl)?.generation || this.jobs.get(job.imageUrl)?.cacheKey !== job.cacheKey || this.jobs.get(job.imageUrl)?.id !== job.id) return;
       if (!reply.hit || typeof image !== 'string') {
         this.dropPreview(job.imageUrl, true);
         this.pushCompletions.delete(job.id);
@@ -309,16 +313,17 @@ export class DurableImageJobs {
       }
       const blobUrl = this.urlApi.createObjectURL(decodeBase64Image(image));
       this.cacheUrls.set(job.imageUrl, blobUrl);
-      this.cacheVersions.set(job.imageUrl, this.cacheVersion(job));
+      this.cacheVersions.set(job.imageUrl, version);
       for (const target of targets) this.apply(target, blobUrl);
       this.reportCachedDisplay('disk', performance.now() - requestedAt);
       this.dropPreview(job.imageUrl, false);
       this.showStatus();
-    } catch (error) { this.reportError(error); }
-    finally {
+    } catch (error) {
+      if (isCurrent(this.jobs.get(job.imageUrl))) this.reportError(error);
+    } finally {
       this.loading.delete(job.imageUrl);
       const latest = this.jobs.get(job.imageUrl);
-      if (latest?.state === 'completed' && latest.cacheKey && (epoch !== this.epoch || latest.cacheKey !== job.cacheKey || generation !== this.started.get(job.imageUrl)?.generation)) void this.showCompleted(latest);
+      if (!this.stopped && latest?.state === 'completed' && latest.cacheKey && !isCurrent(latest)) void this.showCompleted(latest);
     }
   }
 

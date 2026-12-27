@@ -585,6 +585,41 @@ describe('fast cached-image return with fresh permission', () => {
     h.client.stop();
   });
 
+  it.each(['hit', 'miss', 'error'])('discards a late cache %s when polling finds a newer result at the same key', async outcome => {
+    vi.useFakeTimers();
+    const h = harness();
+    let finished!: () => void;
+    let job = { ...completed, updatedAt: 1 };
+    let reads = 0;
+    h.transport.mockImplementation(async path => {
+      if (path !== 'image-cache/get') return { enabled: true, jobs: [{ ...job }] };
+      if (++reads > 1) return { hit: true, image: 'Ag==' };
+      return new Promise((resolve, reject) => {
+        finished = () => outcome === 'error' ? reject(new Error('old read failed'))
+          : resolve({ hit: outcome === 'hit', image: 'AQ==' });
+      });
+    });
+    h.client.start(); await settle();
+    expect(reads).toBe(1);
+    job = { ...job, updatedAt: 2 };
+    await vi.advanceTimersByTimeAsync(1000);
+    expect(reads).toBe(1);
+    finished(); await settle();
+
+    expect(reads).toBe(2);
+    expect(h.urlApi.createObjectURL).toHaveBeenCalledOnce();
+    const created: readonly unknown[] = h.urlApi.createObjectURL.mock.calls[0]!;
+    const image = created[0];
+    if (!(image instanceof Blob)) throw new Error('Expected image data');
+    expect(Buffer.from(await image.arrayBuffer())).toEqual(Buffer.from([2]));
+    expect(h.adapter.applyImage).toHaveBeenCalledWith(expect.anything(), 'blob:translated');
+    expect(h.transport.mock.calls.filter(([path]) => path === 'image-jobs/enqueue')).toHaveLength(1);
+    expect(h.status.showJobs).not.toHaveBeenCalledWith([expect.objectContaining({ id: 'connection' })], expect.anything());
+    await vi.advanceTimersByTimeAsync(1000);
+    expect(reads).toBe(2);
+    h.client.stop();
+  });
+
   it('replaces retained bytes when a retranslation updates the same content cache key', async () => {
     const h = harness();
     h.transport.mockImplementation(async path => path === 'image-cache/get' ? png : ({ enabled: true, jobs: [{ ...completed, updatedAt: 1 }] }));
