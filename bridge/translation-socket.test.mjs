@@ -69,14 +69,39 @@ test('upgrade rejects unexpected path, Origin, missing Origin and Host before au
   assert.equal(executed,0);assert.equal(authorized,0);
 });
 
-test('auth failures, early starts and missing auth never execute; the first-frame deadline is 5 seconds', {timeout:8000},async t=>{
+test('auth failures and early starts never execute', {timeout:8000},async t=>{
   let executed=0;const authorization=deferred();let authorizing=false;
   const h=await harness(t,async()=>{executed++;return {};},token=>{if(token==='pending'){authorizing=true;return authorization.promise;}return token==='test-token';});
   const invalid=await h.client(false);invalid.send({type:'auth',token:'wrong'});assert.equal((await invalid.closed).code,1008);
   const early=await h.client(false);early.send({type:'start',id:'no-auth',body:{}});assert.equal((await early.closed).code,1008);
   const pending=await h.client(false);pending.send({type:'auth',token:'pending'});await waitFor(()=>authorizing);pending.send({type:'start',id:'too-early',body:{}});assert.equal((await pending.closed).code,1008);authorization.resolve(true);
-  const idle=await h.client(false),start=Date.now();assert.equal((await idle.closed).code,1008);assert.ok(Date.now()-start>=4800);
   assert.equal(executed,0);assert.equal(pending.frames.some(frame=>frame.type==='ready'),false);
+});
+
+test('missing auth never executes; the first-frame deadline is 5 seconds', {timeout:8000},async t=>{
+  let executed=0;
+  const h=await harness(t,async()=>{executed++;return {};});
+  const close=t.mock.method(WebSocket.prototype,'close');
+  t.mock.timers.enable({apis:['Date','setTimeout']});
+  try{
+    const upgrade=once(h.server,'upgrade');
+    const idle=await h.client(false);
+    const [,peer]=await upgrade;
+    const peerClosed=once(peer,'close');
+    // Observe this peer synchronously. The client receives the close on a later I/O turn.
+    const closeRequests=()=>close.mock.calls.filter(call=>call.this._socket===peer);
+    t.mock.timers.tick(4999);
+    assert.equal(closeRequests().length,0);
+    t.mock.timers.tick(1);
+    assert.deepEqual(closeRequests().map(call=>call.arguments),[[1008,'Authentication timeout']]);
+    assert.deepEqual(await idle.closed,{code:1008,reason:'Authentication timeout'});
+    await peerClosed;
+    assert.equal(idle.frames.some(frame=>frame.type==='ready'),false);
+    assert.equal(executed,0);
+  }finally{
+    close.mock.restore();
+    t.mock.timers.reset();
+  }
 });
 
 test('disconnect aborts all requests owned by that socket and leaves another socket intact',async t=>{

@@ -127,9 +127,7 @@ describe("calcVertical with perColumnMaxHeight", () => {
     const ctx = createMockCtx();
     const perColMax = (ci: number) => ci === 0 ? 80 : 40;
     const columns = calcVertical(ctx, "あいうえお", 40, 20, 20, 1, perColMax);
-    if (columns.length >= 2) {
-      expect(columns[0].glyphs.length).toBeGreaterThanOrEqual(columns[1].glyphs.length);
-    }
+    expect(columns.map((column) => column.glyphs.length)).toEqual([4, 1]);
   });
 
   it("keeps trailing kinsoku punctuation in an over-height column", () => {

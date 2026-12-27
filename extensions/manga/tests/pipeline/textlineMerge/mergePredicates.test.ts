@@ -189,13 +189,8 @@ describe("canMergeRegion", () => {
 
   it("returns false when fontSize ratio exceeds tolerance", () => {
     const a = makeInternalQuad({ fontSize: 10 });
-    const b = makeInternalQuad({
-      fontSize: 50,
-      originalIndex: 1,
-      // Move far enough to fail on poly distance too
-      pts: [{ x: 200, y: 200 }, { x: 230, y: 200 }, { x: 230, y: 260 }, { x: 200, y: 260 }],
-      centroid: { x: 215, y: 230 },
-    });
+    const b = makeInternalQuad({ fontSize: 50, originalIndex: 1 });
+    expect(canMergeRegion(a, { ...b, fontSize: a.fontSize })).toBe(true);
     expect(canMergeRegion(a, b)).toBe(false);
   });
 });

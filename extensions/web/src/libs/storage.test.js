@@ -4,6 +4,7 @@ import {
   SETTINGS_VERSION_V2,
   SETTINGS_VERSION_V3,
   DEFAULT_SUBTITLE_SETTING,
+  OPT_TRANS_CODEX,
   OPT_TRANS_DEEPSEEK,
   OPT_TRANS_OPENAI,
   OPT_TRANS_TENCENT,
@@ -41,6 +42,7 @@ describe("settings storage migration", () => {
   });
 
   afterEach(() => {
+    jest.restoreAllMocks();
     delete globalThis.GM;
     delete globalThis.GM_setValue;
     delete globalThis.GM_getValue;
@@ -155,6 +157,26 @@ describe("settings storage migration", () => {
     });
   });
 
+  test("keeps the user's selection translators in order without writing settings", async () => {
+    const stored = {
+      version: SETTINGS_VERSION_V3,
+      transApis: [
+        { apiSlug: "personal", apiType: OPT_TRANS_TENCENT },
+        { apiSlug: "work", apiType: OPT_TRANS_TENCENT },
+      ],
+      tranboxSetting: { apiSlugs: ["work", "personal"], transOpen: false },
+    };
+    window.localStorage.setItem(STOKEY_SETTING, JSON.stringify(stored));
+    const write = jest.spyOn(Storage.prototype, "setItem");
+
+    const setting = await getSettingWithDefault();
+
+    expect(write).not.toHaveBeenCalled();
+    expect(setting.tranboxSetting).toMatchObject(stored.tranboxSetting);
+    expect(setting.transApis).toEqual(stored.transApis);
+    expect(readStoredJson(STOKEY_SETTING)).toEqual(stored);
+  });
+
   test("keeps an explicitly stored subtitle chunk length", async () => {
     // 新默认值只影响新配置；已有用户明确保存的 2000 不应被默认设置覆盖。
     expect(DEFAULT_SUBTITLE_SETTING.chunkLength).toBe(1000);
@@ -182,6 +204,7 @@ describe("settings storage migration", () => {
           thinkingMode: "enabled",
           thinkingEffort: "_default",
         },
+        { apiSlug: "saved-deepseek", apiType: OPT_TRANS_DEEPSEEK },
       ],
     };
     window.localStorage.setItem(STOKEY_SETTING, JSON.stringify(storedSetting));
@@ -189,19 +212,29 @@ describe("settings storage migration", () => {
     const setting = await getSettingWithDefault();
 
     expect(setting.transApis[0].thinkingEffort).toBeNull();
-    expect(readStoredJson(STOKEY_SETTING)).toEqual(storedSetting);
-  });
-
-  test("normalizes thinking settings for a fresh installation", async () => {
-    const setting = await getSettingWithDefault();
-    const deepseek = setting.transApis.find(
-      (api) => api.apiType === OPT_TRANS_DEEPSEEK
-    );
-
-    expect(deepseek).toMatchObject({
+    expect(setting.transApis[1]).toMatchObject({
+      apiSlug: "saved-deepseek",
       thinkingMode: "disabled",
       thinkingEffort: null,
     });
+    expect(readStoredJson(STOKEY_SETTING)).toEqual(storedSetting);
+  });
+
+  test("loads only the enabled CodexPro preset on first use without saving it", async () => {
+    const write = jest.spyOn(Storage.prototype, "setItem");
+    const setting = await getSettingWithDefault();
+
+    expect(write).not.toHaveBeenCalled();
+    expect(setting.transApis).toMatchObject([
+      {
+        apiSlug: OPT_TRANS_CODEX,
+        apiType: OPT_TRANS_CODEX,
+        isDisabled: false,
+        thinkingMode: "disabled",
+        thinkingEffort: "_default",
+      },
+    ]);
+    expect(window.localStorage.getItem(STOKEY_SETTING)).toBeNull();
   });
 
   test("GM storage reports a clear error when GM APIs are unavailable", async () => {

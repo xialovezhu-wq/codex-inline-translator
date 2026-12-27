@@ -16,59 +16,57 @@ jest.mock("../libs/docInfo", () => ({
 }));
 
 import { handleTranslate } from "./trans";
-import { DEFAULT_API_LIST, OPT_TRANS_DEEPL, OPT_TRANS_DEEPLX } from "../config";
+import { makeApiSetting } from "./trans.fixtures";
+import { OPT_TRANS_DEEPL, OPT_TRANS_DEEPLX } from "../config";
 import { fetchData } from "../libs/fetch";
-
-const translate = async (apiType, response) => {
-  const apiSetting = {
-    ...DEFAULT_API_LIST.find((api) => api.apiType === apiType),
-    apiSlug: `${apiType}_test`,
-    key: "test-key",
-    fetchInterval: 0,
-    fetchLimit: 1,
-    httpTimeout: 1000,
-  };
-  fetchData.mockResolvedValueOnce(response);
-
-  for await (const _ of handleTranslate(["hello"], {
-    from: "ZH",
-    to: "ZH-HANT",
-    fromLang: "zh-TW",
-    toLang: "zh-TW",
-    langMap: new Map(),
-    glossary: "",
-    apiSetting,
-    usePool: false,
-  })) {
-    // The assertions below cover the generated request.
-  }
-};
 
 describe("DeepL request language variants", () => {
   afterEach(() => {
     jest.clearAllMocks();
   });
 
-  test("sends DeepL's generic Chinese source and Traditional Chinese target", async () => {
-    await translate(OPT_TRANS_DEEPL, {
-      translations: [{ text: "繁體譯文", detected_source_language: "ZH" }],
-    });
+  test.each([
+    {
+      apiType: OPT_TRANS_DEEPL,
+      text: ["hello"],
+      authorization: "DeepL-Auth-Key test-key",
+      response: {
+        translations: [{ text: "繁體譯文", detected_source_language: "ZH" }],
+      },
+    },
+    {
+      apiType: OPT_TRANS_DEEPLX,
+      text: "hello",
+      authorization: "Bearer test-key",
+      response: { data: "繁體譯文", source_lang: "ZH" },
+    },
+  ])(
+    "sends $apiType's generic Chinese source and Traditional Chinese target",
+    async ({ apiType, text, authorization, response }) => {
+      fetchData.mockResolvedValueOnce(response);
+      const results = [];
+      for await (const item of handleTranslate(["hello"], {
+        from: "ZH",
+        to: "ZH-HANT",
+        fromLang: "zh-TW",
+        toLang: "zh-TW",
+        langMap: new Map(),
+        glossary: "",
+        apiSetting: makeApiSetting(apiType),
+        usePool: false,
+      })) {
+        results.push(item);
+      }
 
-    expect(JSON.parse(fetchData.mock.calls[0][1].body)).toMatchObject({
-      source_lang: "ZH",
-      target_lang: "ZH-HANT",
-    });
-  });
-
-  test("sends DeepLX's generic Chinese source and Traditional Chinese target", async () => {
-    await translate(OPT_TRANS_DEEPLX, {
-      data: "繁體譯文",
-      source_lang: "ZH",
-    });
-
-    expect(JSON.parse(fetchData.mock.calls[0][1].body)).toMatchObject({
-      source_lang: "ZH",
-      target_lang: "ZH-HANT",
-    });
-  });
+      expect(fetchData).toHaveBeenCalledTimes(1);
+      const [, init] = fetchData.mock.calls[0];
+      expect(init.headers.Authorization).toBe(authorization);
+      expect(JSON.parse(init.body)).toMatchObject({
+        text,
+        source_lang: "ZH",
+        target_lang: "ZH-HANT",
+      });
+      expect(results).toEqual([{ id: 0, result: ["繁體譯文", "ZH"] }]);
+    }
+  );
 });
