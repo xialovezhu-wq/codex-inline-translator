@@ -15,7 +15,7 @@ case "${1:-}" in
     check node --test --test-concurrency=2 bridge/*.test.mjs
     ;;
   manga)
-    check npm --prefix extensions/manga test -- --maxWorkers=2
+    check npm --prefix extensions/manga test -- --maxWorkers=3
     check extensions/manga/node_modules/.bin/tsx scripts/verify-fast-inpaint.ts
     check extensions/manga/node_modules/.bin/tsx scripts/verify-inpaint-latency.ts
     ;;
@@ -27,7 +27,7 @@ case "${1:-}" in
     export REACT_APP_NAME='KISS Translator'
     REACT_APP_VERSION=$(node -p "require('./package.json').version")
     export REACT_APP_VERSION
-    check npm test -- --watchAll=false --maxWorkers=2
+    check npm test -- --watchAll=false --maxWorkers=3
     check npm run test:subtitle-segmentation
     ;;
   *)
