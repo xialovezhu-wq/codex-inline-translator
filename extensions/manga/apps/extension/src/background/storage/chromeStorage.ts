@@ -1,18 +1,21 @@
 import { getExtensionApi } from '../../shared/extensionRuntime';
 
-export function storageGet(key: string): Promise<unknown> {
+export function storageGet(key: string): Promise<unknown>;
+export function storageGet(keys: string[]): Promise<Record<string, unknown>>;
+export function storageGet(key: string | string[]): Promise<unknown> {
+  const many = Array.isArray(key);
   const chromeApi = getExtensionApi();
   if (!chromeApi?.storage?.local?.get) {
-    return Promise.resolve(undefined);
+    return Promise.resolve(many ? {} : undefined);
   }
   return new Promise((resolve, reject) => {
-    chromeApi.storage?.local?.get?.([key], (items: Record<string, unknown>) => {
+    chromeApi.storage?.local?.get?.(many ? key : [key], (items: Record<string, unknown>) => {
       const lastError = chromeApi.runtime?.lastError;
       if (lastError?.message) {
         reject(new Error(lastError.message));
         return;
       }
-      resolve(items[key]);
+      resolve(many ? items : items[key]);
     });
   });
 }
