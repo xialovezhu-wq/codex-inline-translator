@@ -88,8 +88,55 @@ export function callCodex(path, body, signal, { enabledOnly } = {}) {
   });
 }
 
-let pending=[],timer;
-async function flush(){const all=pending;pending=[];timer=null;for(let offset=0;offset<all.length;offset+=16){const batch=all.slice(offset,offset+16).filter(x=>!x.signal?.aborted);if(!batch.length)continue;const controller=new AbortController();const cancels=batch.map(x=>{const fn=()=>{if(batch.every(b=>b.signal?.aborted))controller.abort();};x.signal?.addEventListener('abort',fn,{once:true});return fn;});try{const output=await callCodex('translate',{items:batch.map((x,i)=>({id:String(i),text:x.text})),format:batch.some(x=>x.format==='html')?'html':'text'},controller.signal);const byId=new Map(output.translations.map(x=>[x.id,x.text]));batch.forEach((x,i)=>x.signal?.aborted?x.reject(new DOMException('已取消','AbortError')):x.resolve({trText:byId.get(String(i)),srLang:'',srCode:'',isSame:false}));}catch(e){batch.forEach(x=>x.reject(e));}finally{batch.forEach((x,i)=>x.signal?.removeEventListener('abort',cancels[i]));}}}
+const MAX_PARAGRAPHS = 16;
+const MAX_TEXT_UNITS = 28000; // bridge/server.mjs counts UTF-16 code units.
+let pending = [], timer;
+
+async function flush() {
+  const all = pending;
+  pending = [];
+  timer = null;
+  for (let offset = 0; offset < all.length; offset += MAX_PARAGRAPHS) {
+    const group = all.slice(offset, offset + MAX_PARAGRAPHS).filter(item => !item.signal?.aborted);
+    const format = group.some(item => item.format === 'html') ? 'html' : 'text';
+    let cursor = 0;
+    while (cursor < group.length) {
+      const batch = [];
+      let units = 0;
+      for (; cursor < group.length; cursor++) {
+        const item = group[cursor];
+        if (item.signal?.aborted) continue;
+        // Send an oversized paragraph alone so the bridge still reports its original error.
+        if (batch.length && units + item.text.length > MAX_TEXT_UNITS) break;
+        batch.push(item);
+        units += item.text.length;
+      }
+      if (batch.length) await sendParagraphBatch(batch, format);
+    }
+  }
+}
+
+async function sendParagraphBatch(batch, format) {
+  const controller = new AbortController();
+  const cancel = () => {
+    if (batch.every(item => item.signal?.aborted)) controller.abort();
+  };
+  batch.forEach(item => item.signal?.addEventListener('abort', cancel, {once: true}));
+  try {
+    const items = batch.map((item, i) => ({id: String(i), text: item.text}));
+    const output = await callCodex('translate', {items, format}, controller.signal);
+    const byId = new Map(output.translations.map(item => [item.id, item.text]));
+    batch.forEach((item, i) => {
+      if (item.signal?.aborted) item.reject(new DOMException('已取消', 'AbortError'));
+      else item.resolve({trText: byId.get(String(i)), srLang: '', srCode: '', isSame: false});
+    });
+  } catch (error) {
+    batch.forEach(item => item.reject(error));
+  } finally {
+    batch.forEach(item => item.signal?.removeEventListener('abort', cancel));
+  }
+}
+
 export function translateParagraph({text,signal,textFormat='text'}){return new Promise((resolve,reject)=>{if(!text){resolve({trText:'',srLang:'',srCode:'',isSame:true});return;}const abort=()=>reject(new DOMException('已取消','AbortError'));signal?.addEventListener('abort',abort,{once:true});const finish=(fn,value)=>{signal?.removeEventListener('abort',abort);fn(value);};pending.push({text,signal,format:textFormat,resolve:value=>finish(resolve,value),reject:error=>finish(reject,error)});if(signal?.aborted)abort();if(!timer)timer=setTimeout(flush,280);});}
 export async function translateSubtitle({events,signal,onSubtitleChunk}){
   const data=await callCodex('translate',{items:events.map((e,i)=>({id:String(i),text:e.text||''})),context:'Video subtitles. Preserve the meaning of each timed cue; concise spoken Chinese.'},signal);
