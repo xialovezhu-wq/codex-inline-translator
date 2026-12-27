@@ -26,12 +26,16 @@ export type DownloadedImage = {
   sourceUrl: string;
 };
 
+type FormatImage<T> = (buffer: ArrayBuffer, contentType: string, sourceUrl: string) => T;
+type Download<T> = (
+  request: ImageDownloadRequest,
+  sender: ExtensionMessageSender,
+  signal?: AbortSignal,
+) => Promise<T>;
+
 export type ImageDownloader = {
-  download(
-    request: ImageDownloadRequest,
-    sender: ExtensionMessageSender,
-    signal?: AbortSignal,
-  ): Promise<DownloadedImage>;
+  download: Download<DownloadedImage>;
+  downloadBlob: Download<Blob>;
 };
 
 type ImageDownloaderDependencies = {
@@ -474,11 +478,12 @@ export function createImageDownloader(
     removeRule(dnr?.updateSessionRules, imageRefererSessionRuleId),
   ]);
 
-  async function downloadSerialized(
+  async function downloadSerialized<T extends DownloadedImage | Blob>(
+    format: FormatImage<T>,
     request: ImageDownloadRequest,
     sender: ExtensionMessageSender,
     signal?: AbortSignal,
-  ): Promise<DownloadedImage> {
+  ): Promise<T> {
     if (signal?.aborted) throw signal.reason;
     parseHttpUrl(request.imageUrl, '图片地址');
     const trustedDocumentUrl = getTrustedDocumentUrl(sender);
@@ -545,7 +550,7 @@ export function createImageDownloader(
       signal?.addEventListener('abort', abort, { once: true });
       if (signal?.aborted) abort();
       let timedOut = false;
-      let downloadedImage: DownloadedImage | undefined;
+      let downloadedImage: T | undefined;
       const timeoutHandle = globalThis.setTimeout(() => {
         timedOut = true;
         abortController.abort();
@@ -578,11 +583,7 @@ export function createImageDownloader(
           );
         }
 
-        downloadedImage = {
-          base64: arrayBufferToBase64(buffer),
-          contentType,
-          sourceUrl: response.url || candidate,
-        };
+        downloadedImage = format(buffer, contentType, response.url || candidate);
       } catch (error) {
         if (signal?.aborted) throw signal.reason;
         attemptFailure = {
@@ -632,17 +633,22 @@ export function createImageDownloader(
     );
   }
 
-  return {
-    download(request, sender, signal) {
-      const operation = queueTail.then(
-        () => downloadSerialized(request, sender, signal),
-        () => downloadSerialized(request, sender, signal),
-      );
+  // Both formats must share the same queue while a temporary Referer rule is active.
+  function queued<T extends DownloadedImage | Blob>(format: FormatImage<T>): Download<T> {
+    return (request, sender, signal) => {
+      const operation = queueTail.then(() => downloadSerialized(format, request, sender, signal));
       queueTail = operation.then(
         () => undefined,
         () => undefined,
       );
       return operation;
-    },
+    };
+  }
+
+  return {
+    download: queued((buffer, contentType, sourceUrl) => ({
+      base64: arrayBufferToBase64(buffer), contentType, sourceUrl,
+    })),
+    downloadBlob: queued((buffer, type) => new Blob([buffer], { type })),
   };
 }

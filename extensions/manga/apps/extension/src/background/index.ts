@@ -177,7 +177,7 @@ export function initializeBackground(lifecycle: PipelineHostLifecycle): void {
   if (!isPipelineLifecycleTestBuild()) {
     const broker = pipelineHostBroker;
     sharedImageSource = new SharedImageSource({
-      download: (job, signal) => imageDownloader.download(
+      download: (job, signal) => imageDownloader.downloadBlob(
         { imageUrl: job.imageUrl, referrerPolicy: job.referrerPolicy },
         { documentUrl: job.pageUrl }, signal,
       ),
