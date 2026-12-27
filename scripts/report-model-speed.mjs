@@ -30,7 +30,7 @@ const rows = models.map(model => {
     ...model, serviceTier:tier(model.serviceTier), complete, passedRuns,
     runs:runs.map(t => t.elapsedMs / 1000),
     medianSeconds:medianSeconds(runs.map(t => t.elapsedMs)),
-    firstChineseMedianSeconds:medianSeconds(runs.map(t => t.firstChineseMs)),
+    firstChineseMedianSeconds:medianSeconds(runs.map(t => t.firstChineseMs <= t.elapsedMs ? t.firstChineseMs : null)),
   };
 });
 
@@ -59,9 +59,10 @@ const lines = [
   '# 翻译模型速度实测','',
   '时间范围 ' + (report.startedAt || '未记录') + ' 至 ' + (report.completedAt || '尚无完成记录') + '。',
   '首次连接耗时 ' + (validTime(report.initialConnectionMs) ? seconds(report.initialConnectionMs / 1000) + ' 秒' : '未记录') + '。',
-  '每个模型按计划运行 ' + rounds + ' 轮，每轮 ' + items.length + ' 段。只在同一强度、同一档位内比较。',
+  '每个模型按计划运行 ' + rounds + ' 轮，每轮 ' + items.length + ' 段。按请求的推理强度和核对过的服务档位分组。强度字段不能证明服务端实际采用该值。',
   '计时范围为翻译请求至完整返回。下载、OCR、清字和排队另计。',
-  '仅统计完整返回且设置匹配的记录。缺轮、重复轮次、失败或实际设置不符均不参与排名。首中文时间缺测时以破折号标出。',
+  '仅统计完整返回且设置匹配的记录。缺轮、重复轮次、失败或实际设置不符均不参与排名。',
+  '首中文指首个含汉字的增量，可能来自说明文字。缺测或时间无效时以破折号标出。',
   '基础检查使用本次输入和译文重新计算，涵盖编号、数字、原有中文、标签及混合片段残留。语义与阅读质量仍需人工核对。','',
   '| 模型 | 强度 | 档位 | 完整返回（秒） | 中位数 | 首中文中位数 | 检查通过 | 可参与速度排名 |',
   '|---|---|---|---|---|---|---|---|',
@@ -76,7 +77,7 @@ for (const row of rows) {
 lines.push('','## 分组结果','');
 for (const group of comparisons) {
   lines.push('- ' + group.effort + ' / ' + group.serviceTier + '　完整返回最快 ' +
-    (group.fastestCompleteResponse ?? '无') + '，各轮检查均通过且最快 ' +
+    (group.fastestCompleteResponse ?? '无') + '，本次基础检查全通过者中最快 ' +
     (group.recommendedForCompleteChinese ?? '无') + '。');
 }
 lines.push('','原始记录见 proofs/model-speed-benchmark.json，汇总见 proofs/model-speed-summary.json。','');

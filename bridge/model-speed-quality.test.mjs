@@ -25,9 +25,12 @@ test('quality checks bind numbers to item IDs and inspect text inside the test w
     {'page-a':'第一页。'}, {'page-a':'第一页，票号 009524','page-b':'第二页，票号 009523'},
     {numbers:'120 框，31 框有翻译。'}, {mixed:'请先 sign   in。'}, {mixed:'……'}, {mixed:'请先登录。저장'},
     {html:'<i1>阅读</i1><a1>this ticket</a1>。'}, {html:'<i1>阅读<a1>这张票</i1></a1>。'},
+    {html:'<i1>阅读</i1><a1></a1>。'}, {html:'<i1>阅读</i1><a1>　\n\t</a1>。'},
+    {html:'<i1></i1>请保留<a1>这张票</a1>。'}, {html:'<i1>阅读</i1><a1>票ＴＩＣＫＥＴ</a1>。'},
+    {html:'<i1>阅读</i1><a1>このチケット</a1>。'},
   ]) assert.equal(passes(output(bad)),false,JSON.stringify(bad));
   assert.equal(passes([...output({}),output({})[0]]),false);
-  assert.ok(passes(output({numbers:'共１２框，翻译了３框。'})));
+  assert.ok(passes(output({numbers:'共１２框，翻译了３框。',html:'<i1>\n 阅读 </i1>请保留<a1>「这张票」</a1>。'})));
 });
 
 test('report ranks only complete, comparable runs and checks actual text, not stale flags', t => {
@@ -35,7 +38,7 @@ test('report ranks only complete, comparable runs and checks actual text, not st
   t.after(() => rmSync(cwd,{recursive:true,force:true}));
   const dir = join(cwd,'proofs');
   mkdirSync(dir);
-  const models = ['quick','accurate','partial','wrong-tier','duplicate','standard'].map(model => ({
+  const models = ['quick','accurate','partial','wrong-tier','duplicate','untimed','standard'].map(model => ({
     model, displayName:model, effort:'low', serviceTier:model==='standard'?'default':'fast',
   }));
   const results = models.flatMap(m => [1,2].map(round => ({
@@ -45,6 +48,9 @@ test('report ranks only complete, comparable runs and checks actual text, not st
     translations:output(m.model==='quick'&&round===2?{mixed:'请先 sign in。'}:{}),
   })));
   results.find(r=>r.model==='partial'&&r.round===2).status='failed';
+  results.find(r=>r.model==='untimed').elapsedMs=null;
+  results.find(r=>r.model==='standard'&&r.round===1).firstChineseMs=150;
+  results.find(r=>r.model==='standard'&&r.round===2).firstChineseMs=50;
   results.find(r=>r.model==='duplicate'&&r.round===2).round=1;
   writeFileSync(join(dir,'model-speed-benchmark.json'),JSON.stringify({items,models,results,rounds:2}));
   const cli = fileURLToPath(new URL('../scripts/report-model-speed.mjs',import.meta.url));
@@ -59,7 +65,8 @@ test('report ranks only complete, comparable runs and checks actual text, not st
   assert.equal(row.medianSeconds,3);
   assert.equal(row.firstChineseMedianSeconds,null);
   assert.equal(report.rows.find(r=>r.model==='quick').passedRuns,1);
-  for (const model of ['partial','wrong-tier','duplicate']) {
+  assert.equal(report.rows.find(r=>r.model==='standard').firstChineseMedianSeconds,null);
+  for (const model of ['partial','wrong-tier','duplicate','untimed']) {
     assert.equal(report.rows.find(r=>r.model===model).complete,false,model);
   }
   const text = readFileSync(join(cwd,'MODEL_SPEED_RESULTS.md'),'utf8');
