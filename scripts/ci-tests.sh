@@ -12,14 +12,21 @@ check() {
 
 case "${1:-}" in
   bridge)
+    check node scripts/test-plan.mjs --check-ci
     check node --test --test-concurrency=2 bridge/*.test.mjs
     ;;
   manga)
+    node extensions/manga/scripts/check-types.mjs &
+    types=$!
+    check node extensions/manga/scripts/check-extension-architecture.mjs
     check npm --prefix extensions/manga test -- --maxWorkers=2
     check extensions/manga/node_modules/.bin/tsx scripts/verify-fast-inpaint.ts
     check extensions/manga/node_modules/.bin/tsx scripts/verify-inpaint-latency.ts
+    wait "$types" || status=1
     ;;
   web)
+    node extensions/web/check-regressions.cjs &
+    lint=$!
     # This DOM test uses the web project's jsdom installation.
     check node --test bridge/ui/*.test.cjs
     cd extensions/web
@@ -29,6 +36,7 @@ case "${1:-}" in
     export REACT_APP_VERSION
     check npm test -- --watchAll=false --maxWorkers=2
     check npm run test:subtitle-segmentation
+    wait "$lint" || status=1
     ;;
   *)
     echo 'Usage: bash scripts/ci-tests.sh bridge|manga|web' >&2

@@ -96,14 +96,16 @@ describe("BatchQueue batch concurrency", () => {
 
     const failed = queue.addTask("failed");
     const next = queue.addTask("next");
-    const failedExpectation = expect(failed).rejects.toThrow("batch failed");
 
     batches[0].reject(error);
-    await failedExpectation;
-    await flushQueueScheduling();
+    try {
+      await expect(failed).rejects.toThrow("batch failed");
+    } finally {
+      // Let the queued call start before Jest resets its mock for the next test.
+      await flushQueueScheduling();
+      batches[1].resolve([["继续", ""]]);
+    }
     expect(taskFn).toHaveBeenCalledTimes(2);
-
-    batches[1].resolve([["继续", ""]]);
     await expect(next).resolves.toEqual(["继续", ""]);
   });
 
