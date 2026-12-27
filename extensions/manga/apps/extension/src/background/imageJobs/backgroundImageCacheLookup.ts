@@ -46,7 +46,7 @@ export class BackgroundImageCacheLookup {
   private available = false;
   private stopped = false;
   private epoch = 0;
-  private refreshing: Promise<void> | null = null;
+  private refreshing: Promise<boolean | void> | null = null;
   private refreshAbort: AbortController | null = null;
   private pollTimer: ReturnType<typeof setInterval> | undefined;
   private releaseKeepAlive: (() => void) | null = null;
@@ -83,8 +83,24 @@ export class BackgroundImageCacheLookup {
     this.releaseKeepAlive = null;
   }
 
-  /** Startup, recovery alarm, and active probes share one cheap state request. */
-  refresh(): Promise<void> {
+  /** Only speculative startup/alarm wakes can wait for a fresh queue snapshot. */
+  recoverWorkers(kick: () => void): void {
+    if (this.stopped) return;
+    if (this.refreshing) return kick(); // An older snapshot cannot rule out new work.
+    const epoch = this.epoch;
+    let settled = false;
+    const finish = (empty: boolean) => {
+      if (settled) return;
+      settled = true;
+      clearTimeout(timer);
+      if (!empty && !this.stopped && epoch === this.epoch) kick();
+    };
+    const timer = setTimeout(() => finish(false), 50);
+    void this.refresh().then(empty => finish(empty === true), () => finish(false));
+  }
+
+  /** True only when both global counts are known to be zero, even if jobs is truncated. */
+  refresh(): Promise<boolean | void> {
     if (this.stopped) return Promise.resolve();
     if (this.refreshing) return this.refreshing;
     const epoch = this.epoch;
@@ -100,6 +116,7 @@ export class BackgroundImageCacheLookup {
       this.addJobs(response.jobs);
       if (!this.enabled || !this.available) this.abortActive('翻译暂停或 T9 不可用');
       this.pump();
+      return isRecord(response.counts) && response.counts.queued === 0 && response.counts.running === 0;
     }).catch(() => {
       if (this.stopped || epoch !== this.epoch) return;
       this.available = false;

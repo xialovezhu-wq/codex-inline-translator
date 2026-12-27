@@ -209,7 +209,8 @@ export function initializeBackground(lifecycle: PipelineHostLifecycle): void {
       }),
       keepAlive: () => holdNativeWorkerConnection(chromeApi),
     }, 30);
-    chromeApi.runtime.onStartup?.addListener(kickBackgroundImageWorker);
+    const recover = () => backgroundImageCacheLookup?.recoverWorkers(() => { void backgroundImageWorker?.kick(); });
+    chromeApi.runtime.onStartup?.addListener(recover);
     chromeApi.runtime.onSuspend?.addListener(() => {
       backgroundImageWorker?.stop();
       backgroundImageCacheLookup?.stop();
@@ -217,10 +218,10 @@ export function initializeBackground(lifecycle: PipelineHostLifecycle): void {
       imageJobEvents?.dispose();
     });
     chromeApi.alarms?.onAlarm?.addListener(alarm => {
-      if (alarm.name === imageWorkerAlarm) kickBackgroundImageWorker();
+      if (alarm.name === imageWorkerAlarm) recover();
     });
     try { void Promise.resolve(chromeApi.alarms?.create?.(imageWorkerAlarm, { periodInMinutes: 1 })).catch(() => undefined); } catch { /* Startup and enqueue still recover without alarms. */ }
-    kickBackgroundImageWorker();
+    recover();
   }
 
   if (isPipelineLifecycleTestBuild()) {
