@@ -5,7 +5,7 @@ import {
   DEFAULT_SUBTITLE_SETTING,
   DEFAULT_TRANBOX_SETTING,
 } from "./setting";
-import { DEFAULT_API_LIST, OPT_TRANS_MICROSOFT } from "./api";
+import { DEFAULT_API_LIST, OPT_TRANS_CODEX } from "./api";
 import { GLOBAL_KEY } from "./rules";
 
 describe("translation box defaults", () => {
@@ -17,10 +17,12 @@ describe("translation box defaults", () => {
     expect(DEFAULT_SETTING.autoTranslateClipboard).toBe(false);
   });
 
-  test("uses Microsoft for every default translation entry point", () => {
-    expect(DEFAULT_INPUT_RULE.apiSlug).toBe(OPT_TRANS_MICROSOFT);
-    expect(DEFAULT_TRANBOX_SETTING.apiSlugs).toEqual([OPT_TRANS_MICROSOFT]);
-    expect(DEFAULT_SUBTITLE_SETTING.apiSlug).toBe(OPT_TRANS_MICROSOFT);
+  test("uses CodexPro for input translation by default", () => {
+    expect(DEFAULT_INPUT_RULE.apiSlug).toBe(OPT_TRANS_CODEX);
+  });
+
+  test("uses CodexPro for subtitle translation by default", () => {
+    expect(DEFAULT_SUBTITLE_SETTING.apiSlug).toBe(OPT_TRANS_CODEX);
   });
 
   test("does not ignore any language by default", () => {

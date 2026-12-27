@@ -1,6 +1,7 @@
 import { describe, expect, it, vi } from 'vitest';
 import {
   createImageImporter,
+  DESKTOP_IMAGE_IMPORT_LIMITS,
   detectImageSignature,
   type ImageDecoder,
   type ImageImportLimits,
@@ -124,7 +125,7 @@ describe('image importer', () => {
     expect(result.rejected[0].code).toBe('dimensions-too-large');
   });
 
-  it('applies batch count and total size limits in queue order', async () => {
+  it('applies the batch count limit in queue order', async () => {
     const limits: ImageImportLimits = {
       maxFileBytes: 20,
       maxTotalBytes: 20,
@@ -149,5 +150,22 @@ describe('image importer', () => {
     expect(result.rejected).toMatchObject([
       { file: files[1], code: 'batch-count-limit' },
     ]);
+  });
+
+  it('rejects one byte over the batch limit and accepts an exact fit within the file count', async () => {
+    const decodeImage = createDecoder(100, 100);
+    const importer = createImageImporter({
+      decodeImage,
+      limits: { ...DESKTOP_IMAGE_IMPORT_LIMITS, maxBatchCount: 3, maxTotalBytes: 16 },
+    });
+    const first = makeFile(pngSignature, 'first.png');
+    const over = makeFile([...pngSignature, 0], 'over.png');
+    const exact = makeFile(pngSignature, 'exact.png');
+
+    const result = await importer.importFiles([first, over, exact]);
+
+    expect(result.accepted.map((image) => image.file.name)).toEqual(['first.png', 'exact.png']);
+    expect(result.rejected).toMatchObject([{ file: over, code: 'batch-size-limit' }]);
+    expect(decodeImage).not.toHaveBeenCalledWith(over);
   });
 });

@@ -30,25 +30,28 @@ describe("BatchQueue batch concurrency", () => {
     jest.useRealTimers();
   });
 
-  test("keeps batches serial by default", async () => {
-    const batches = [deferred(), deferred()];
-    const taskFn = jest
-      .fn()
-      .mockImplementationOnce(() => batches[0].promise)
-      .mockImplementationOnce(() => batches[1].promise);
-    const queue = createBatchQueue(taskFn, { batchSize: 1 });
+  test.each([
+    ["default", {}, 10],
+    ["single-slot", { batchConcurrency: 1 }, 1],
+  ])("respects the %s batch concurrency limit", async (_, options, limit) => {
+    jest.useFakeTimers();
+    const batches = Array.from({ length: limit + 1 }, deferred);
+    const taskFn = jest.fn(([id]) => batches[id].promise);
+    const queue = createBatchQueue(taskFn, { batchSize: 1, ...options });
+    const tasks = batches.map((_, id) => queue.addTask(String(id)));
+    const expected = batches.map((_, id) => [String(id), ""]);
 
-    const first = queue.addTask("first");
-    const second = queue.addTask("second");
+    expect(taskFn).toHaveBeenCalledTimes(limit);
+    jest.advanceTimersByTime(1000);
+    expect(taskFn).toHaveBeenCalledTimes(limit);
+    batches[0].resolve([["0", ""]]);
+    await expect(tasks[0]).resolves.toEqual(expected[0]);
+    jest.advanceTimersByTime(0);
+    expect(taskFn).toHaveBeenCalledTimes(limit + 1);
+    expect(taskFn.mock.calls[limit][0]).toEqual([String(limit)]);
 
-    expect(taskFn).toHaveBeenCalledTimes(1);
-    batches[0].resolve([["一", ""]]);
-    await expect(first).resolves.toEqual(["一", ""]);
-    await flushQueueScheduling();
-    expect(taskFn).toHaveBeenCalledTimes(2);
-
-    batches[1].resolve([["二", ""]]);
-    await expect(second).resolves.toEqual(["二", ""]);
+    batches.slice(1).forEach((batch, i) => batch.resolve([[String(i + 1), ""]]));
+    await expect(Promise.all(tasks)).resolves.toEqual(expected);
   });
 
   test("starts up to the configured number of batches", async () => {

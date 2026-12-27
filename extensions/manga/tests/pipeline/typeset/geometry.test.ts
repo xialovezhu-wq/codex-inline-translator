@@ -305,13 +305,12 @@ describe("rotateQuad", () => {
     const quad = makeQuad([0, 0], [10, 0], [10, 10], [0, 10]);
     const center = quadCenter(quad);
     const rotated = rotateQuad(quad, center.x, center.y, Math.PI / 2);
-    // After 90-degree rotation around (5,5):
-    // (0,0) -> (5,10), (10,0) -> (5,0), (10,10) -> (5,10)? No, let me think...
-    // Actually, rotate each point around (5,5) by 90 degrees
-    // (0,0) around (5,5): dx=-5,dy=-5 => after rot: (5+5, 5-5)=(10,0)? Hmm
-    // Let me just verify the structure and rough shape
+    const expected = makeQuad([10, 0], [10, 10], [0, 10], [0, 0]);
     expect(rotated).toHaveLength(4);
-    // The rotated quad should have approximately the same dimensions
+    for (let i = 0; i < 4; i++) {
+      expect(rotated[i].x).toBeCloseTo(expected[i].x, 4);
+      expect(rotated[i].y).toBeCloseTo(expected[i].y, 4);
+    }
     const dims = quadDimensions(rotated);
     expect(dims.width).toBeCloseTo(10, 2);
     expect(dims.height).toBeCloseTo(10, 2);
