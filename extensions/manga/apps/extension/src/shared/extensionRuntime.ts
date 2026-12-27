@@ -92,6 +92,7 @@ export type ExtensionBrowserApi = {
       documentId?: string;
       documentUrl?: string;
     }>>;
+    sendNativeMessage?: <T>(application: string, message: unknown, callback: (reply: T) => void) => void;
     sendMessage?: (
       message: unknown,
       callback?: (response: unknown) => void,
@@ -157,6 +158,7 @@ export type ExtensionBrowserApi = {
     };
   };
   tabs?: {
+    query?: (queryInfo: { active: boolean; currentWindow: boolean }) => Promise<Array<{ url?: string }>>;
     sendMessage?: (tabId: number, message: unknown) => Promise<unknown>;
     captureVisibleTab?: (
       windowId: number | undefined,
@@ -235,6 +237,11 @@ type ExtensionNamespace = typeof globalThis & {
   browser?: ExtensionBrowserApi;
   chrome?: ExtensionBrowserApi;
 };
+
+// Native messaging relies on callback-scoped lastError. Do not substitute the promise namespace.
+export function getCallbackExtensionApi(): ExtensionBrowserApi | undefined {
+  return (globalThis as ExtensionNamespace).chrome;
+}
 
 function resolveExtensionApi(): ExtensionBrowserApi | null {
   const scope = globalThis as ExtensionNamespace;

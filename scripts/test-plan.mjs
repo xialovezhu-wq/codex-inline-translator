@@ -106,5 +106,17 @@ const checks = {
   envUnverified: ['REACT_APP_NAME', 'REACT_APP_VERSION'].filter(name => !process.env[name]?.trim()),
   optionalModelsMissing: file(models) ? JSON.parse(read(models)).assets.map(a => a.path).filter(p => !file(manga + '/public/models/' + p)) : null,
 };
-console.log(JSON.stringify({project: project.name, source: 'filesystem', scope, directoriesMissing, totalFiles: tests.length,
-  suites, outsideDefaults, unplanned: [...remaining], unverified, checks, executed: false}));
+if (process.argv.includes('--check-ci')) {
+  // The web job runs bridge/ui separately. Finding another configuration
+  // does not make the default Vitest command collect those files.
+  const missed = outsideDefaults.filter(p => !ui.includes(p));
+  if (missed.length || unverified.length || directoriesMissing.length) {
+    console.error('CI test discovery is incomplete:', { missed, unverified, directoriesMissing });
+    process.exitCode = 1;
+  } else {
+    console.log('Named tests accounted for:', tests.length);
+  }
+} else {
+  console.log(JSON.stringify({project: project.name, source: 'filesystem', scope, directoriesMissing, totalFiles: tests.length,
+    suites, outsideDefaults, unplanned: [...remaining], unverified, checks, executed: false}));
+}
