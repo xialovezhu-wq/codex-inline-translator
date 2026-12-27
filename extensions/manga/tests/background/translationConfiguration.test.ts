@@ -1,12 +1,27 @@
-import { describe, expect, it } from 'vitest';
+import { afterEach, describe, expect, it, vi } from 'vitest';
 import {
   createExtensionSettingsRepository,
 } from '../../apps/extension/src/background/extensionControl/settingsRepository';
 import {
   createTranslationConfigurationModule,
   TranslationConfigurationConflictError,
+  TranslationConfigurationInvalidError,
 } from '../../apps/extension/src/background/extensionControl/translationConfiguration';
+import { localRequest } from '../../apps/extension/src/codex/bridge';
 import { defaultExtensionSettings } from '../../apps/extension/src/shared/config';
+
+vi.mock('../../apps/extension/src/codex/bridge', () => ({ localRequest: vi.fn() }));
+
+function queueLocalState(model: string, readingDirection: 'rtl' | 'ltr', enabled = true) {
+  vi.mocked(localRequest).mockImplementationOnce(async (path) => {
+    expect(path).toBe('state');
+    return { enabled, settings: { model, readingDirection } };
+  });
+}
+
+afterEach(() => {
+  vi.mocked(localRequest).mockReset();
+});
 
 function createHarness() {
   let settings = {
@@ -52,22 +67,34 @@ describe('TranslationConfigurationModule', () => {
 
   it('keeps an execution snapshot immutable when defaults change later', async () => {
     const { module } = createHarness();
+    queueLocalState('model-a', 'rtl');
     const before = await module.prepareExecution();
     const projection = await module.read();
 
     await module.replace({
       ...projection.settings,
       targetLang: 'zh-CHT',
+      showElapsedTime: true,
     }, projection.revision);
 
+    queueLocalState('model-b', 'ltr');
     const after = await module.prepareExecution();
-    expect(before.pipelineConfig?.targetLang).toBe('zh-CHS');
-    expect(after.pipelineConfig?.targetLang).toBe('zh-CHT');
-    expect(after.revision).toBe(8);
+    expect(before).toMatchObject({
+      revision: 7,
+      pipelineConfig: { targetLang: 'zh-CHS', llmModel: 'model-a', readingDirection: 'rtl' },
+      display: { showElapsedTime: false },
+    });
+    expect(after).toMatchObject({
+      revision: 8,
+      diagnosticSettings: { targetLang: 'zh-CHT' },
+      pipelineConfig: { targetLang: 'zh-CHS', llmModel: 'model-b', readingDirection: 'ltr' },
+      display: { showElapsedTime: true },
+    });
   });
 
-  it('materializes all whole-image semantics before settings can change', async () => {
+  it('uses the local pipeline even with saved Gemini whole-image settings', async () => {
     const { module } = createHarness();
+    queueLocalState('local-model', 'rtl');
     const projection = await module.read();
     await module.replace({
       ...projection.settings,
@@ -87,22 +114,27 @@ describe('TranslationConfigurationModule', () => {
     }, projection.revision);
 
     const snapshot = await module.prepareExecution();
-    const changed = await module.read();
-    await module.replace({
-      ...changed.settings,
-      targetLang: 'zh-CHS',
-      geminiAppModel: 'nano_banana_pro',
-      geminiAppPromptTemplate: 'new prompt {targetLang}',
-      geminiAppAuthMode: 'cookies_permission',
-    }, changed.revision);
-
-    expect(snapshot.wholeImage).toEqual({
-      provider: 'gemini-app',
-      model: 'nano_banana_2',
-      modelLabel: 'Nano Banana 2',
-      prompt: 'translate to 繁体中文',
-      authMode: 'cookies_permission',
+    expect(snapshot).toMatchObject({
+      kind: 'local-pipeline',
+      diagnosticSettings: { llmProvider: 'gemini', llmAuthMode: 'gemini_app' },
+      pipelineConfig: {
+        sourceLang: 'auto',
+        targetLang: 'zh-CHS',
+        ocrEngine: 'native_auto',
+        llmProvider: 'openai',
+        llmAuthMode: 'openai_oauth',
+        llmModel: 'local-model',
+        readingDirection: 'rtl',
+      },
     });
+    expect(snapshot).not.toHaveProperty('wholeImage');
+  });
+
+  it('rejects preparation when local translation is disabled', async () => {
+    const { module } = createHarness();
+    queueLocalState('local-model', 'rtl', false);
+
+    await expect(module.prepareExecution()).rejects.toBeInstanceOf(TranslationConfigurationInvalidError);
   });
 
   it('rejects a stale replacement instead of losing a concurrent update', async () => {

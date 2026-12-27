@@ -25,8 +25,7 @@ import {
   resolveApiPromptSettings,
 } from "./prompt";
 import {
-  API_SPE_TYPES,
-  DEFAULT_API_LIST,
+  DEFAULT_API_SETTING,
   GEMINI_GENERATE_CONTENT_URL,
   OPT_TRANS_GEMINI,
   defaultNobatchPrompt,
@@ -170,23 +169,27 @@ describe("prompt settings", () => {
     expect(migrated.prompts).toEqual([]);
   });
 
-  test("resolves default ai api prompt slugs without storing prompt text", () => {
-    const api = DEFAULT_API_LIST.find((item) =>
-      API_SPE_TYPES.ai.has(item.apiType)
-    );
-
-    expect(api.systemPrompt).toBe("");
-    expect(api.nobatchPrompt).toBe("");
-    expect(api.nobatchUserPrompt).toBe("");
-    expect(api.subtitlePrompt).toBe("");
-    expect(api.dictPrompt).toBe("");
-    expect(api.dictUserPrompt).toBe("");
-
-    expect(resolveApiPromptSettings(api)).toMatchObject({
+  test("expands the default API's prompt references without storing the text", () => {
+    const api = DEFAULT_API_SETTING;
+    const slugs = {
       batchPromptSlug: DEFAULT_BATCH_PROMPT_SLUG,
       nobatchPromptSlug: DEFAULT_NOBATCH_PROMPT_SLUG,
       subtitlePromptSlug: DEFAULT_SUBTITLE_PROMPT_SLUG,
       dictPromptSlug: DEFAULT_DICTIONARY_PROMPT_SLUG,
+    };
+    const resolved = resolveApiPromptSettings(api);
+
+    expect(api).toMatchObject({
+      ...slugs,
+      systemPrompt: "",
+      nobatchPrompt: "",
+      nobatchUserPrompt: "",
+      subtitlePrompt: "",
+      dictPrompt: "",
+      dictUserPrompt: "",
+    });
+    expect(resolved).toMatchObject({
+      ...slugs,
       systemPrompt: defaultSystemPrompt,
       nobatchPrompt: defaultNobatchPrompt,
       nobatchUserPrompt: defaultNobatchUserPrompt,

@@ -9,6 +9,13 @@ import { createExtensionSettingsRepository } from '../../apps/extension/src/back
 import { createTranslationConfigurationModule } from '../../apps/extension/src/background/extensionControl/translationConfiguration';
 import { defaultExtensionSettings, type ExtensionSettings } from '../../apps/extension/src/shared/config';
 
+vi.mock('../../apps/extension/src/codex/bridge', () => ({
+  localRequest: async (path: string) => {
+    expect(path).toBe('state');
+    return { enabled: true, settings: { model: 'test-model', readingDirection: 'rtl' } };
+  },
+}));
+
 function createModule(initialSettings: ExtensionSettings, authenticated = false) {
   let settings = initialSettings;
   let revision = 1;
