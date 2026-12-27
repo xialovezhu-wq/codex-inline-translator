@@ -27,7 +27,7 @@ case "${1:-}" in
     export REACT_APP_NAME='KISS Translator'
     REACT_APP_VERSION=$(node -p "require('./package.json').version")
     export REACT_APP_VERSION
-    check npm test -- --watchAll=false --maxWorkers=3
+    check npm test -- --watchAll=false --maxWorkers=2
     check npm run test:subtitle-segmentation
     ;;
   *)
