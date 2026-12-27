@@ -166,6 +166,7 @@ describe("common iframe startup", () => {
     await run();
 
     expect(matchRule).toHaveBeenCalledTimes(1);
+    expect(getFabWithDefault).not.toHaveBeenCalled();
     expect(TranslatorManager).toHaveBeenCalledTimes(1);
     expect(mockTranslatorManagerStart).toHaveBeenCalledTimes(1);
     expect(runSubtitle).not.toHaveBeenCalled();
@@ -210,6 +211,7 @@ describe("common iframe startup", () => {
     await run();
 
     expect(matchRule).toHaveBeenCalledTimes(1);
+    expect(getFabWithDefault).toHaveBeenCalledTimes(1);
     expect(TranslatorManager).toHaveBeenCalledTimes(1);
     expect(mockTranslatorManagerStart).toHaveBeenCalledTimes(1);
     expect(runSubtitle).toHaveBeenCalledTimes(1);
@@ -252,6 +254,7 @@ describe("common iframe startup", () => {
     await run();
 
     expect(matchRule).toHaveBeenCalledTimes(1);
+    expect(getFabWithDefault).not.toHaveBeenCalled();
     expect(TranslatorManager).toHaveBeenCalledTimes(1);
     expect(TranslatorManager.mock.calls[0][0].transboxOnly).toBe(true);
     expect(mockTranslatorManagerStart).toHaveBeenCalledTimes(1);
