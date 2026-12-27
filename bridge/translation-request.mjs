@@ -31,8 +31,14 @@ export async function translateWithCache({items,settings,context,format,signal,c
     try{onPartial?.(item);}catch{} // A preview observer cannot change the final result.
   };
   active();
+  // Hash the shared part of the v3 JSON array once, keeping existing cache keys byte-for-byte.
+  const prefix=items.length>1
+    ? createHash('sha256').update(JSON.stringify([3,cacheSettings,context,format]).slice(0,-1)+',')
+    : null;
   for(const item of items){
-    const key=createHash('sha256').update(JSON.stringify([3,cacheSettings,context,format,item.text])).digest('hex');
+    const key=prefix
+      ? prefix.copy().update(JSON.stringify(item.text)+']').digest('hex')
+      : createHash('sha256').update(JSON.stringify([3,cacheSettings,context,format,item.text])).digest('hex');
     keys.set(item.id,key);
     if(!item.text.trim()){result.set(item.id,'');emit({id:item.id,text:''});}
     else if(cache.has(key)){const text=cache.get(key);result.set(item.id,text);onCacheHit?.();emit({id:item.id,text});}
