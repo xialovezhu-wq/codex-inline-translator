@@ -16,6 +16,10 @@ vi.mock('../../packages/image-pipeline/src/pipeline/visualize',()=>({drawRegions
 vi.mock('../../packages/image-pipeline/src/pipeline/textlineMerge',()=>({mergeTextLines:(regions:unknown)=>regions}));
 vi.mock('../../packages/image-pipeline/src/pipeline/readingOrder',()=>({sortRegionsForRender:(regions:unknown)=>regions}));
 vi.mock('../../packages/image-pipeline/src/pipeline/bubbleDetect',()=>({detectBubbles:async()=>({bubbles:[]}),matchRegionsToBubbles:()=>({unmatchedCount:0,unmatchedRegionIds:[]})}));
+const codex = vi.hoisted(() => ({ stream: vi.fn(), plain: vi.fn() }));
+vi.mock('../../apps/extension/src/codex/translationStream', () => ({ callCodexStream: codex.stream }));
+vi.mock('../../apps/extension/src/codex/bridge', () => ({ callCodex: codex.plain }));
+import { createCodexTextTranslator } from '../../apps/extension/src/codex/textTranslator';
 import {runPipeline} from '../../packages/image-pipeline/src/pipeline/orchestrator';
 
 function deferred<T>(){
@@ -124,5 +128,19 @@ describe('parallel translation with selective inpaint publication',()=>{
     mocks.inpaint.mockRejectedValue(new Error('controlled inpaint failure'));
     await expect(start()).rejects.toMatchObject({stage:'inpaint'});
     expect(translationAborted).toBe(true);expect(mocks.typeset).not.toHaveBeenCalled();
+  });
+
+  it('keeps source pixels when Codex returns only punctuation for one bubble and translates its neighbour', async () => {
+    codex.stream.mockResolvedValue({
+      translations: [{ id: 'changed', text: '你好' }, { id: 'unchanged', text: '……？！' }],
+    });
+    mocks.translate.mockImplementation(createCodexTextTranslator().translateRegions);
+    const result = await start();
+
+    expect(pixel(result.resultCanvas, 15, 15)).toEqual(pixel(original, 15, 15));
+    expect(pixel(result.resultCanvas, 72, 12)).toEqual([0, 180, 0, 255]);
+    expect(result.detectedRegions.map(r => r.id)).toEqual(['changed']);
+    expect(codex.stream).toHaveBeenCalledOnce();
+    expect(codex.plain).not.toHaveBeenCalled();
   });
 });
