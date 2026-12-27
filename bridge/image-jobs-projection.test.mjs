@@ -94,6 +94,9 @@ test('recent and summary windows keep middle updates and the earliest ties at th
   old.updatedAt={toString:null};
   await assert.rejects(h.queue.snapshot(true),TypeError);
   await assert.rejects(h.queue.snapshot(true,{summary:true}),TypeError);
+  old.updatedAt=1000;
+  h.queue.jobs.get(middle[1].id).updatedAt={toString:null};
+  await assert.rejects(h.queue.snapshot(true),TypeError);
   assert.equal((await h.queue.snapshot(true,{ids:[active.id]})).jobs[0].state,'running');
 });
 

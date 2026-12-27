@@ -119,8 +119,8 @@ export class ImageJobs {
     return this.snapshotView(enabled,available,filter);
   }
   snapshotPositions(all,selected,running){
-    const visible=new Set(selected.filter(job=>job.state==='queued'));
-    if(!visible.size)return null;
+    const visible=selected.length===all.length?null:new Set(selected.filter(job=>job.state==='queued'));
+    if(visible?.size===0)return null;
     // Registration order is already stable for equal timestamps. Fall back to
     // the original ordering for clock reversals or non-comparable timestamps.
     const pending=all.filter(job=>job.state==='queued');
@@ -130,24 +130,29 @@ export class ImageJobs {
     const positions=new Map();
     for(let i=0;i<pending.length;i++){
       const job=pending[i];
-      if(visible.has(job))positions.set(job.id,i+running);
+      if(!visible||visible.has(job))positions.set(job.id,i+running);
     }
     return positions;
   }
   recentJobs(all){
     const limit=50,byUpdate=(a,b)=>b.updatedAt-a.updatedAt;
     // Keep the original comparator's coercion and errors for older queue files.
-    if(all.length<=2*limit||!all.every(job=>Number.isFinite(job.updatedAt)))return all.toSorted(byUpdate).slice(0,limit);
+    const fullWindow=()=>all.toSorted(byUpdate).slice(0,limit);
+    if(all.length<=2*limit)return fullWindow();
     // These windows are disjoint, so at least 50 jobs meet this cutoff.
     // Any newer job can still qualify, including jobs in the middle.
-    const sample=all.slice(0,limit).concat(all.slice(-limit)).sort(byUpdate);
-    const cutoff=sample[limit-1].updatedAt;
+    const sample=all.slice(0,limit).concat(all.slice(-limit));
+    if(!sample.every(job=>Number.isFinite(job.updatedAt)))return fullWindow();
+    const cutoff=sample.sort(byUpdate)[limit-1].updatedAt;
+    const candidates=[];
     let ties=0;
-    const candidates=all.filter(job=>{
-      if(job.updatedAt!==cutoff)return job.updatedAt>cutoff;
+    for(const job of all){
+      if(!Number.isFinite(job.updatedAt))return fullWindow();
+      if(job.updatedAt<cutoff)continue;
       // Stable sorting would keep the earliest registrations among ties.
-      return ++ties<=limit;
-    });
+      if(job.updatedAt===cutoff&&++ties>limit)continue;
+      candidates.push(job);
+    }
     return candidates.sort(byUpdate).slice(0,limit);
   }
   snapshotView(enabled,available,filter={}){
