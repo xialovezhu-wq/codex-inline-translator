@@ -59,6 +59,8 @@ export function callCodex(path, body, signal) {
     const finish=(fn,value)=>{if(settled)return;settled=true;signal?.removeEventListener('abort',abort);fn(value);};
     const abort=()=>{
       finish(reject,new DOMException('已取消','AbortError'));
+      // The state GET never sends its local ID, so the bridge has no matching job to cancel.
+      if (path === 'state' && body === undefined) return;
       try {
         runtime.sendMessage({action:'CODEX_LOCAL',type:'mt:codex-bridge',args:{path:'cancel',body:{id}},path:'cancel',body:{id}},()=>{void runtime.lastError;});
       } catch (error) {

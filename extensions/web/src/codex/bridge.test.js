@@ -5,6 +5,34 @@ test('rejects cleanly when the extension messaging runtime is unavailable', asyn
   global.chrome = {};
   await expect(callCodex('state')).rejects.toMatchObject({ code: 'EXTENSION_CONTEXT_UNAVAILABLE' });
 });
+test('aborted state GET rejects locally and consumes a late reply without sending cancel', async () => {
+  const sendMessage = jest.fn();
+  const lastError = jest.fn(() => ({ message: 'Message port closed' }));
+  global.chrome = { runtime: { sendMessage, get lastError() { return lastError(); } } };
+  const controller = new AbortController();
+  const request = callCodex('state', undefined, controller.signal);
+  controller.abort();
+  await expect(request).rejects.toMatchObject({ name: 'AbortError' });
+  expect(sendMessage).toHaveBeenCalledTimes(1);
+  const [message, reply] = sendMessage.mock.calls[0];
+  expect(message.args).toMatchObject({path:'state', body:undefined});
+  reply();
+  expect(lastError).toHaveBeenCalledTimes(1);
+});
+test.each([
+  ['translate', {id:'translation-1'}, 'translation-1'],
+  ['state', {id:'explicit-id'}, 'explicit-id'],
+  ['status', undefined, 'request-id'],
+])('still forwards cancellation for %s outside state GET', async (path, body, id) => {
+  const sendMessage = jest.fn();
+  global.chrome = { runtime: { sendMessage } };
+  const controller = new AbortController();
+  const request = callCodex(path, body, controller.signal);
+  controller.abort();
+  await expect(request).rejects.toMatchObject({ name: 'AbortError' });
+  expect(sendMessage.mock.calls.map(([message]) => message.args.path)).toEqual([path, 'cancel']);
+  expect(sendMessage.mock.calls[1][0].args.body).toEqual({id});
+});
 test('aborting after runtime invalidation rejects without an uncaught event-listener error', async () => {
   const runtime = { sendMessage: jest.fn() };
   global.chrome = { runtime };
