@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import {mkdtempSync,rmSync,readFileSync,writeFileSync} from 'node:fs';
+import {mkdtempSync,mkdirSync,renameSync,rmSync,readFileSync,writeFileSync} from 'node:fs';
 import {tmpdir} from 'node:os';
 import {join} from 'node:path';
 import {ImageJobs} from './image-jobs.mjs';
@@ -168,6 +168,57 @@ test('a legacy T9 hit bypasses a busy translation queue and survives restart',as
     const restarted=new ImageJobs(h.options);
     const revisited=(await restarted.enqueue({items:[input(2)]},true)).jobs[0];
     assert.equal(revisited.state,'completed');assert.equal(revisited.cacheKey,'legacy-key');assert.equal(revisited.attempts,0);
+  }finally{h.close();}
+});
+for(const state of ['queued','failed'])test(`a rejected cache link leaves concurrent readers and restart on the ${state} job until retry`,async()=>{
+  const h=setup();try{
+    const job=(await h.queue.enqueue({items:[input('link-retry')]},true)).jobs[0];
+    if(state==='failed'){
+      const active=(await h.queue.claim({workerId:'worker'},true)).job;
+      await h.queue.fail({...active,error:'invalid image'},true);
+    }
+    const before=await h.queue.snapshot(true);
+    assert.equal(before.jobs[0].state,state);
+    const link={id:job.id,imageUrl:job.imageUrl,cacheKey:'recovered'};
+    h.files.add(link.cacheKey);h.advance(25);
+    const save=h.queue.save.bind(h.queue);let duringSave;
+    h.queue.save=()=>{duringSave=h.queue.snapshotView(true,true);throw new Error('disk full');};
+    const [,concurrent]=await Promise.all([assert.rejects(h.queue.cacheLink(link,true),/disk full/),h.queue.snapshot(true)]);
+    h.queue.save=save;
+    assert.deepEqual(concurrent,before);
+    assert.deepEqual(duringSave,before);
+    assert.deepEqual(await new ImageJobs(h.options).snapshot(true),before);
+
+    const [result,after]=await Promise.all([h.queue.cacheLink(link,true),h.queue.snapshot(true)]);
+    assert.equal(result.linked,true);assert.equal(result.job.cacheKey,link.cacheKey);
+    assert.equal(result.job.state,'completed');
+    if(state==='failed')assert.equal(result.job.recovery.status,'completed');
+    assert.deepEqual(after.jobs,[result.job]);
+    assert.deepEqual(await new ImageJobs(h.options).snapshot(true),after);
+    h.advance(25);h.queue.save=()=>{throw new Error('same key must not write again');};
+    assert.deepEqual(await h.queue.cacheLink(link,true),result);
+  }finally{h.close();}
+});
+test('a failed cache-key replacement keeps the saved key available to rotated hosts',async()=>{
+  const h=setup();try{
+    const source={...input('link-replace'),imageUrl:'https://i3.nhentai.net/galleries/10000000/8.webp'};
+    const job=(await h.queue.enqueue({items:[source]},true)).jobs[0];
+    const link={id:job.id,imageUrl:job.imageUrl,cacheKey:'old-key'};
+    h.files.add(link.cacheKey);h.files.add('new-key');
+    const original=await h.queue.cacheLink(link,true);
+    const replacement={...link,cacheKey:'new-key'};
+    // A directory in place of the temporary file rejects the real write, even as root.
+    const blocked=h.options.file+'.tmp';mkdirSync(blocked);
+    await assert.rejects(h.queue.cacheLink(replacement,true),{code:'EISDIR'});
+    renameSync(blocked,blocked+'.aside');
+    assert.deepEqual((await new ImageJobs(h.options).snapshot(true)).jobs,[original.job]);
+    const alias={...source,imageUrl:source.imageUrl.replace('i3.','i7.')};
+    const reused=(await h.queue.enqueue({items:[alias]},true)).jobs[0];
+    assert.equal(reused.cacheKey,link.cacheKey);
+    assert.deepEqual((await h.queue.snapshot(true,{ids:[job.id]})).jobs,[original.job]);
+    const replaced=await h.queue.cacheLink(replacement,true);
+    assert.equal(replaced.job.cacheKey,replacement.cacheKey);
+    assert.deepEqual((await new ImageJobs(h.options).snapshot(true,{ids:[job.id]})).jobs,[replaced.job]);
   }finally{h.close();}
 });
 test('cache lookup does not mark missing, mismatched, paused or running jobs complete',async()=>{
