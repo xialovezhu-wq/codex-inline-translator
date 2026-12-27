@@ -22,15 +22,14 @@ jest.mock("../libs/stream", () => ({
 
 import { fetchData, fetchStream } from "../libs/fetch";
 import { getStreamDelta } from "../libs/stream";
-import { DEFAULT_API_LIST, OPT_TRANS_OPENAI } from "../config";
+import { OPT_TRANS_OPENAI } from "../config";
 import { handleDict } from "./trans";
+import { makeApiSetting } from "./trans.fixtures";
 
 const openaiApi = {
-  ...DEFAULT_API_LIST.find((api) => api.apiType === OPT_TRANS_OPENAI),
+  ...makeApiSetting(OPT_TRANS_OPENAI),
   apiSlug: "openai_dict",
-  key: "test-key",
-  model: "test-model",
-  url: "https://example.com/chat/completions",
+  url: "https://openai.invalid/v1/chat/completions",
   dictPrompt: "Dictionary rules for {{text}}.",
   dictUserPrompt: "Explain {{text}} in {{context}}.",
   useStream: true,
@@ -93,12 +92,13 @@ describe("handleDict", () => {
 
     expect(body.messages[0].content).toBe("Dictionary rules for library.");
     expect(body.messages[0].content).not.toContain("# Context");
-    expect(body.messages[body.messages.length - 1].content).toContain(
-      "所在段落：The library closes at six."
+    const [context, target] = body.messages
+      .at(-1)
+      .content.split("## [Target] (Required)");
+    expect(context).toContain(
+      "Surrounding paragraph: The library closes at six."
     );
-    expect(body.messages[body.messages.length - 1].content).toContain(
-      "library"
-    );
+    expect(target).toMatch(/\nlibrary$/);
   });
 
   test("allows empty dictionary user prompt", async () => {
