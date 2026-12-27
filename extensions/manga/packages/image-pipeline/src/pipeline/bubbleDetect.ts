@@ -199,19 +199,6 @@ export function decodeBubbleMasks(
   const masks: BubbleMask[] = [];
 
   for (const det of detections) {
-    const combined = new Float32Array(maskH * maskW);
-    for (let p = 0; p < numProtos; p++) {
-      const coeff = det.maskCoeffs[p];
-      const protoOffset = p * maskH * maskW;
-      for (let j = 0; j < maskH * maskW; j++) {
-        combined[j] += coeff * output1[protoOffset + j];
-      }
-    }
-
-    for (let j = 0; j < combined.length; j++) {
-      combined[j] = 1 / (1 + Math.exp(-combined[j]));
-    }
-
     const lbx1 = det.box.x * prep.ratio + prep.padX;
     const lby1 = det.box.y * prep.ratio + prep.padY;
     const lbx2 = (det.box.x + det.box.width) * prep.ratio + prep.padX;
@@ -223,6 +210,27 @@ export function decodeBubbleMasks(
     const my1 = Math.max(0, Math.floor(lby1 * scaleY));
     const mx2 = Math.min(maskW, Math.ceil(lbx2 * scaleX));
     const my2 = Math.min(maskH, Math.ceil(lby2 * scaleY));
+
+    // Only these proto cells can be sampled below. Keep the channel order and
+    // Float32 writes (including sigmoid) for values close to the 0.5 threshold.
+    const cropWidth = Math.max(0, mx2 - mx1);
+    const cropHeight = Math.max(0, my2 - my1);
+    const combined = new Float32Array(cropWidth * cropHeight);
+    for (let p = 0; p < numProtos; p++) {
+      const coeff = det.maskCoeffs[p];
+      const protoOffset = p * maskH * maskW;
+      for (let y = my1; y < my2; y++) {
+        const src = protoOffset + y * maskW + mx1;
+        const dst = (y - my1) * cropWidth;
+        for (let x = 0; x < cropWidth; x++) {
+          combined[dst + x] += coeff * output1[src + x];
+        }
+      }
+    }
+
+    for (let j = 0; j < combined.length; j++) {
+      combined[j] = 1 / (1 + Math.exp(-combined[j]));
+    }
 
     // Project the cropped proto-mask range back into source-image coordinates.
     // Proto cells are coarse, so their effective source pixels may extend past
@@ -254,7 +262,7 @@ export function decodeBubbleMasks(
         const mix = Math.floor(mfx);
         if (mix < mx1 || mix >= mx2) continue;
 
-        const val = combined[miy * maskW + mix];
+        const val = combined[(miy - my1) * cropWidth + (mix - mx1)];
         if (val > 0.5) {
           sampledPixels[(iy - scanY1) * scanWidth + (ix - scanX1)] = 1;
           nonzeroX1 = Math.min(nonzeroX1, ix);
