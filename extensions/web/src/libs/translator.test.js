@@ -1102,7 +1102,6 @@ describe("Translator rule styles", () => {
       expect(link.textContent).toBe("How to fix playback buttons?");
       expect(link.getAttribute("href")).toBe("/discussion/1");
       expect(heading.textContent).toContain("Existing translation");
-      expect(apiTranslate).not.toHaveBeenCalled();
     };
 
     // Check adoption itself before an explicit mode change can mask a stale DOM.
@@ -1129,6 +1128,7 @@ describe("Translator rule styles", () => {
         </main>
       `;
       await checkAdoptedLink(document.querySelector("h3 a"), transOnly);
+      expect(apiTranslate).not.toHaveBeenCalled();
     }
   );
 
@@ -1150,6 +1150,7 @@ describe("Translator rule styles", () => {
       `;
       const backup = document.querySelector("h3 template");
       await checkAdoptedLink(backup.content.querySelector("a"), transOnly);
+      expect(apiTranslate).not.toHaveBeenCalled();
     }
   );
 
