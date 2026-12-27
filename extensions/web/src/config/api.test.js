@@ -1,6 +1,7 @@
 import {
   API_SPE_TYPES,
   DEFAULT_API_LIST,
+  DEFAULT_API_SETTING,
   DEFAULT_API_TYPE,
   OPT_LANGS_FROM_SPEC,
   OPT_LANGS_TO_SPEC,
@@ -16,15 +17,13 @@ import {
   OPT_TRANS_CLOUDFLAREAI,
   OPT_TRANS_DEEPSEEK,
   OPT_TRANS_EPHONEAI,
-  OPT_TRANS_CEREBRAS,
+  OPT_TRANS_CODEX,
   OPT_TRANS_CLAUDE,
   OPT_TRANS_GEMINI,
   OPT_TRANS_GEMINI_2,
   OPT_TRANS_ALIYUNBAILIAN,
-  OPT_TRANS_MICROSOFT,
   OPT_TRANS_SILICONFLOW,
   OPT_TRANS_OPENAI,
-  OPT_TRANS_OPENCODEGO,
   OPT_TRANS_OPENROUTER,
   OPT_TRANS_QWENMT,
   OPT_TRANS_XIAOMIMIMO,
@@ -33,34 +32,17 @@ import {
   OPT_TRANS_ZAI,
 } from "./api";
 
-test("uses Microsoft as the fallback default API", () => {
-  expect(DEFAULT_API_TYPE).toBe(OPT_TRANS_MICROSOFT);
+test("ships an enabled CodexPro preset as the fallback translator", () => {
+  expect(DEFAULT_API_TYPE).toBe(OPT_TRANS_CODEX);
+  expect(DEFAULT_API_SETTING).toMatchObject({
+    apiSlug: "CodexPro",
+    apiType: OPT_TRANS_CODEX,
+    isDisabled: false,
+  });
+  expect(DEFAULT_API_LIST).toContain(DEFAULT_API_SETTING);
 });
 
-test("includes Microsoft in the built-in API list", () => {
-  expect(
-    DEFAULT_API_LIST.some((api) => api.apiType === OPT_TRANS_MICROSOFT)
-  ).toBe(true);
-});
-
-test("configures the official and free Yandex translators", () => {
-  const yandex = DEFAULT_API_LIST.find(
-    (api) => api.apiType === OPT_TRANS_YANDEX
-  );
-  const yandexFree = DEFAULT_API_LIST.find(
-    (api) => api.apiType === OPT_TRANS_YANDEXFREE
-  );
-
-  expect(yandex).toMatchObject({
-    apiSlug: OPT_TRANS_YANDEX,
-    url: "https://translate.api.cloud.yandex.net/translate/v2/translate",
-    folderId: "",
-    useBatchFetch: true,
-  });
-  expect(yandexFree).toMatchObject({
-    apiSlug: OPT_TRANS_YANDEXFREE,
-    useBatchFetch: false,
-  });
+test("keeps official and free Yandex capabilities and language mappings distinct", () => {
   expect(API_SPE_TYPES.mulkeys.has(OPT_TRANS_YANDEX)).toBe(true);
   expect(API_SPE_TYPES.batch.has(OPT_TRANS_YANDEX)).toBe(true);
   expect(API_SPE_TYPES.machine.has(OPT_TRANS_YANDEXFREE)).toBe(true);
@@ -74,18 +56,6 @@ test("configures the official and free Yandex translators", () => {
 });
 
 test("configures QwenMT as a single-request machine translation API", () => {
-  const qwenMt = DEFAULT_API_LIST.find(
-    (api) => api.apiType === OPT_TRANS_QWENMT
-  );
-
-  expect(qwenMt).toMatchObject({
-    apiSlug: OPT_TRANS_QWENMT,
-    apiType: OPT_TRANS_QWENMT,
-    url: "https://dashscope.aliyuncs.com/compatible-mode/v1/chat/completions",
-    model: "qwen-mt-flash",
-    useBatchFetch: false,
-    useStream: false,
-  });
   expect(API_SPE_TYPES.machine.has(OPT_TRANS_QWENMT)).toBe(true);
   expect(API_SPE_TYPES.mulkeys.has(OPT_TRANS_QWENMT)).toBe(true);
   expect(API_SPE_TYPES.ai.has(OPT_TRANS_QWENMT)).toBe(false);
@@ -96,21 +66,6 @@ test("configures QwenMT as a single-request machine translation API", () => {
   expect(OPT_LANGS_TO_SPEC[OPT_TRANS_QWENMT].get("zh-TW")).toBe(
     "Traditional Chinese"
   );
-});
-
-test("all AI APIs define a thinking mode by default", () => {
-  for (const apiType of API_SPE_TYPES.ai) {
-    const api = DEFAULT_API_LIST.find((item) => item.apiType === apiType);
-    expect(api).toBeDefined();
-    expect(["auto", "enabled", "disabled"]).toContain(api.thinkingMode);
-  }
-});
-
-test("keeps disabled as the initial thinking mode", () => {
-  for (const apiType of API_SPE_TYPES.ai) {
-    const api = DEFAULT_API_LIST.find((item) => item.apiType === apiType);
-    expect(api.thinkingMode).toBe("disabled");
-  }
 });
 
 describe("unified thinking capabilities", () => {
@@ -327,42 +282,6 @@ describe("unified thinking capabilities", () => {
   });
 });
 
-test("OpenRouter uses the shared disabled thinking default", () => {
-  const openrouter = DEFAULT_API_LIST.find(
-    (api) => api.apiType === OPT_TRANS_OPENROUTER
-  );
-
-  expect(openrouter).toMatchObject({
-    model: "openai/gpt-4o",
-    thinkingMode: "disabled",
-    thinkingEffort: "_default",
-  });
-});
-
-test("Gemini uses stable Interactions while the model list stays on v1beta", () => {
-  const gemini = DEFAULT_API_LIST.find(
-    (api) => api.apiType === OPT_TRANS_GEMINI
-  );
-
-  expect(gemini).toMatchObject({
-    url: GEMINI_INTERACTIONS_URL,
-    modelListUrl: "https://generativelanguage.googleapis.com/v1beta/models",
-    model: "gemini-3.6-flash",
-    thinkingMode: "disabled",
-  });
-});
-
-test("Gemini2 defaults to a model that can disable thinking", () => {
-  const gemini2 = DEFAULT_API_LIST.find(
-    (api) => api.apiType === OPT_TRANS_GEMINI_2
-  );
-
-  expect(gemini2).toMatchObject({
-    model: "gemini-3.6-flash",
-    thinkingMode: "disabled",
-  });
-});
-
 test("resolves Gemini modes with only thinkingMode and thinkingEffort", () => {
   expect(
     normalizeThinkingSettings({
@@ -461,23 +380,19 @@ test("filters native Gemini thinking efforts by model capability", () => {
 });
 
 describe("normalizeApiModelListUrls", () => {
-  test("旧数据缺少 modelListUrl 时按接口类型补充默认模型列表 URL", () => {
-    const transApis = [
-      {
-        apiSlug: "DeepSeek",
-        apiType: OPT_TRANS_DEEPSEEK,
-      },
-    ];
+  test.each([OPT_TRANS_DEEPSEEK, OPT_TRANS_CLOUDFLAREAI])(
+    "leaves the model list URL blank for a saved %s API without a preset",
+    (apiType) => {
+      const saved = { apiSlug: "saved-api", apiType };
+      const transApis = [saved];
+      const nextApis = normalizeApiModelListUrls(transApis);
 
-    const nextApis = normalizeApiModelListUrls(transApis);
-
-    expect(nextApis).not.toBe(transApis);
-    expect(nextApis[0]).toEqual({
-      apiSlug: "DeepSeek",
-      apiType: OPT_TRANS_DEEPSEEK,
-      modelListUrl: "https://api.deepseek.com/models",
-    });
-  });
+      expect(nextApis).not.toBe(transApis);
+      expect(nextApis).toEqual([{ ...saved, modelListUrl: "" }]);
+      expect(saved).not.toHaveProperty("modelListUrl");
+      expect(normalizeApiModelListUrls(nextApis)).toBe(nextApis);
+    }
+  );
 
   test("用户已明确保存为空字符串时不覆盖 modelListUrl", () => {
     const transApis = [
@@ -494,20 +409,6 @@ describe("normalizeApiModelListUrls", () => {
     expect(nextApis[0].modelListUrl).toBe("");
   });
 
-  test("没有官方默认模型列表接口的旧数据补为空字符串", () => {
-    const transApis = [
-      {
-        apiSlug: "CloudflareAI",
-        apiType: OPT_TRANS_CLOUDFLAREAI,
-      },
-    ];
-
-    const nextApis = normalizeApiModelListUrls(transApis);
-
-    expect(nextApis).not.toBe(transApis);
-    expect(nextApis[0].modelListUrl).toBe("");
-  });
-
   test("没有需要补充的字段时保持原数组引用", () => {
     const transApis = [
       {
@@ -518,5 +419,6 @@ describe("normalizeApiModelListUrls", () => {
     ];
 
     expect(normalizeApiModelListUrls(transApis)).toBe(transApis);
+    expect(transApis[0].modelListUrl).toBe("https://custom.example.com/models");
   });
 });

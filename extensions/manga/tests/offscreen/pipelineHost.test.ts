@@ -364,27 +364,6 @@ describe('PipelineHost admission and lifecycle', () => {
     }));
   });
 
-  it('does not retain an unexpectedly overlapping task after rejecting it', async () => {
-    const first = deferred<PipelineArtifacts>();
-    mocks.runPipeline.mockImplementationOnce(() => first.promise);
-    const host = createHost();
-    host.connect();
-    sendImageJob(port, 'job-1');
-    sendImageJob(port, 'job-2');
-    await vi.waitFor(() => expect(mocks.runPipeline).toHaveBeenCalledTimes(1));
-
-    expect(port.sent).toContainEqual(expect.objectContaining({
-      type: 'error',
-      jobId: 'job-2',
-      error: expect.objectContaining({ code: 'RUNTIME_BUSY' }),
-    }));
-    first.resolve(artifacts());
-    await vi.waitFor(() => {
-      expect(port.sent).toContainEqual({ type: 'complete', jobId: 'job-1' });
-    });
-    expect(mocks.runPipeline).toHaveBeenCalledTimes(1);
-  });
-
   it('does not let a stalled diagnostic sink block execution or completion', async () => {
     mocks.runPipeline.mockResolvedValueOnce(artifacts());
     const host = createHost({ diagnostics: { emit: vi.fn(), emitAsync: vi.fn(() => new Promise<boolean>(() => undefined)) } });

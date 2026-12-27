@@ -2,7 +2,11 @@ import { checkRules, matchRule, saveRule } from "./rules";
 import { getDisabledSubRules, getRulesWithDefault, setRules } from "./storage";
 import { loadOrFetchSubRules } from "./subRules";
 import { GLOBLA_RULE } from "../config/rules";
-import { OPT_TRANS_MICROSOFT, OPT_TRANS_TENCENT } from "../config/api";
+import {
+  DEFAULT_API_LIST,
+  OPT_TRANS_CODEX,
+  OPT_TRANS_TENCENT,
+} from "../config/api";
 
 jest.mock("./storage", () => ({
   getRulesWithDefault: jest.fn(),
@@ -25,8 +29,11 @@ jest.mock("./log", () => ({
   },
 }));
 
-test("uses Microsoft as the default webpage translator", () => {
-  expect(GLOBLA_RULE.apiSlug).toBe(OPT_TRANS_MICROSOFT);
+test("the default webpage rule selects an enabled CodexPro preset", () => {
+  expect(GLOBLA_RULE.apiSlug).toBe(OPT_TRANS_CODEX);
+  expect(DEFAULT_API_LIST).toContainEqual(
+    expect.objectContaining({ apiSlug: GLOBLA_RULE.apiSlug, isDisabled: false })
+  );
 });
 
 test("keeps an explicitly stored Tencent global rule", async () => {
