@@ -41,6 +41,20 @@ test('a mixed batch reads and writes the original v3 JSON-array cache keys',asyn
   assert.deepEqual(await translateWithCache(options),[{id:'one',text:'甲'},{id:'two',text:'乙'}]);
   assert.deepEqual([...cache],[[key(first),'甲'],[key(second),'乙']]);
 });
+test('a preview cannot fill in a missing final translation or publish it to the cache',async()=>{
+  const previews=[];
+  let writes=0;
+  const draft=[{id:items[0].id,text:'在这里等。'},{id:items[1].id,text:'火车中午出发。'}];
+  const options=setup({onPartial:item=>previews.push(item),persist:async()=>{writes++;},
+    translate:async(_items,_settings,{onPartial})=>{
+      draft.forEach(onPartial);
+      return [draft[1]];
+    }});
+  await assert.rejects(translateWithCache(options));
+  assert.deepEqual(previews,draft);
+  assert.equal(writes,0);
+  assert.equal(options.cache.size,0);
+});
 test('invalid final IDs do not poison cache, and observer errors cannot fail valid translations',async()=>{
   const bad=setup({translate:async()=>[{id:items[0].id,text:'一'},{id:items[0].id,text:'二'}]});
   await assert.rejects(translateWithCache(bad));assert.equal(bad.cache.size,0);
