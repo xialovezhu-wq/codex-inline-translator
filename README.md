@@ -34,6 +34,16 @@ cd extensions/manga && npm run build:extension:chromium && cd ../..
 
 在 Chrome 扩展页面开启开发者模式，加载 `extensions/web/build/chrome` 与 `extensions/manga/apps/extension/dist-chromium`。随后双击 `启动翻译.command` 或运行 `node scripts/launch.mjs` 打开本机设置。修改源码后需要重新构建、安装及重载对应扩展。
 
+## 只读测试预检
+
+在项目根目录运行 `node scripts/test-plan.mjs --summary`。也可从上级目录按实际相对路径调用这个脚本。它从脚本所在位置识别三个包，输出 JSON，不安装依赖、不执行项目配置或测试、不读取 `.env` 和本机身份内容。
+
+- `suites` 列出各组的工作目录、命令与文件数。去掉 `--summary` 可看完整相对路径。字幕脚本与两项无参合成验证单列，不计入测试文件数。
+- `outsideDefaults` 列出三个默认测试命令未覆盖的候选。另看 `unplanned`、`unverified` 和 `directoriesMissing`，分别核对没有执行计划的文件、无法静态确认的配置和缺失目录。
+- `checks` 只检查文件是否存在、当前进程是否提供两项公开构建变量。网页测试需要 `REACT_APP_NAME` 与 `REACT_APP_VERSION`，加载器另行提供的值无法在预检时确认。仅看清单不能判断原生库能否加载或测试是否通过。
+
+清单以 `scope` 所列源码目录里的 `*.test.*` 和 `*.spec.*` 命名为准，包括未提交的文件。忽略依赖、生成目录和目录链接。Vitest 只识别本项目的静态路径与 `目录/**/*.test.ts` 模式。最终收集结果以各测试运行器为准。
+
 ## 本机配置与局限
 
 图片缓存默认使用独立外置卷 `/Volumes/T9-Data`，可通过 `TRANSLATOR_CACHE_VOLUME` 改挂载点。缓存检查要求目标在独立磁盘卷上；磁盘未挂载时等待，不把缺失挂载点当普通目录创建。通过 Native Messaging 启动时，需让运行环境获得该变量，或在部署前调整 `bridge/image-cache.mjs` 默认值。
