@@ -135,7 +135,7 @@ function renderImageJobs(state) {
 async function refreshImageJobs() {
   const revision = imageJobsRevision;
   try {
-    const state = await request('image-jobs/status');
+    const state = await request('image-jobs/status', { summary: true });
     if (revision === imageJobsRevision) renderImageJobs(state);
   } catch (error) {
     if (revision !== imageJobsRevision) return;

@@ -118,7 +118,16 @@ export class ImageJobs {
       const urls=new Set(requested.map(value=>value.normalized));selected=selected.filter(j=>urls.has(j.imageUrl));
       clearedImageUrls=[...new Set(requested.filter(value=>this.isClearedImage(value.normalized)).map(value=>value.original))];
     }
-    if(!Array.isArray(filter.ids)&&!Array.isArray(filter.imageUrls))selected=selected.sort((a,b)=>b.updatedAt-a.updatedAt).slice(0,50);
+    if(!Array.isArray(filter.ids)&&!Array.isArray(filter.imageUrls)){
+      selected=selected.sort((a,b)=>b.updatedAt-a.updatedAt).slice(0,50);
+      if(filter.summary===true){
+        // The settings panel prefers a running job within the same recent window as the full view.
+        const active=selected.find(job=>job.state==='running');
+        const failed=selected.find(job=>job.state==='failed');
+        const jobs=active?[{state:'running',stage:active.stage}]:failed?[{state:'failed',error:failed.error}]:[];
+        return {enabled,available,counts,jobs};
+      }
+    }
     return {enabled,available,paused:!enabled||!available,concurrency:this.concurrency,counts,total:all.length,clearedCount:this.cleared.size,...(clearedImageUrls?{clearedImageUrls}:{}),jobs:selected.map(j=>this.view(j,projection))};
   }
   enqueue(input,enabled){return this.mutate(async()=>{
