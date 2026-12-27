@@ -1,4 +1,5 @@
 import test from 'node:test';
+import {createHash} from 'node:crypto';
 import assert from 'node:assert/strict';
 import {translateWithCache} from './translation-request.mjs';
 
@@ -26,6 +27,19 @@ test('cached text is delivered immediately without another model call',async()=>
   await translateWithCache(options);const partials=[];
   const result=await translateWithCache({...options,onPartial:item=>partials.push(item),translate:async()=>{throw new Error('must not invoke model');}});
   assert.deepEqual(partials,result);
+});
+test('a mixed batch reads and writes the original v3 JSON-array cache keys',async()=>{
+  const stored={model:'test',excludedPages:[{scope:'page',url:'https://example.test/読書'}]};
+  const context='a"]\n\\🙂',format='html';
+  const first={id:'one',text:'<i>"A",]</i>'},second={id:'two',text:'行\n\\\ud800'};
+  const key=item=>createHash('sha256').update(JSON.stringify([3,stored,context,format,item.text])).digest('hex');
+  const cache=new Map([[key(first),'甲']]);
+  const options=setup({items:[first,second],settings:{...stored,enabled:true},context,format,cache,translate:async missing=>{
+    assert.deepEqual(missing,[second]);
+    return [{id:second.id,text:'乙'}];
+  }});
+  assert.deepEqual(await translateWithCache(options),[{id:'one',text:'甲'},{id:'two',text:'乙'}]);
+  assert.deepEqual([...cache],[[key(first),'甲'],[key(second),'乙']]);
 });
 test('invalid final IDs do not poison cache, and observer errors cannot fail valid translations',async()=>{
   const bad=setup({translate:async()=>[{id:items[0].id,text:'一'},{id:items[0].id,text:'二'}]});
