@@ -11,7 +11,7 @@ export function mergeHorizontalBubbleLines(regions: TextRegion[]): TextRegion[] 
   const consumed=new Set<string>();const result:TextRegion[]=[];
   for(const region of regions){
     if(consumed.has(region.id))continue;
-    const group=region.bubbleMask?groups.get(region.bubbleMask):undefined;
+    const group = region.direction !== 'v' && region.bubbleMask ? groups.get(region.bubbleMask) : undefined;
     if(!group||group.length<2){result.push(region);continue;}
     const ordered=[...group].sort((a,b)=>a.box.y-b.box.y||a.box.x-b.box.x);
     const x=Math.min(...ordered.map(r=>r.box.x)),y=Math.min(...ordered.map(r=>r.box.y));
