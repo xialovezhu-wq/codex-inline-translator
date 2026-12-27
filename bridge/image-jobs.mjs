@@ -51,8 +51,11 @@ export class ImageJobs {
   available(){return this.cache.available();}
   isClearedImage(imageUrl){return this.cleared.has(imageJobId(imageUrl))||this.clearedSources.has(sourceIdentity(imageUrl));}
   rememberCache(job){if(job.state==='completed'&&job.outcome==='translated'&&job.cacheKey)this.cachedSources.set(sourceIdentity(job.imageUrl),job.cacheKey);}
-  useCache(job,cacheKey){
-    Object.assign(job,{state:'completed',stage:'已读取 T9 译图',cacheKey,outcome:'translated',cacheHit:true,error:'',errorCode:'',workerId:null,leaseId:null,leaseUntil:0,retryAt:0,recovery:job.recovery?{...job.recovery,status:'completed',nextRetryAt:0}:null,updatedAt:this.now()});
+  useCache(job,cacheKey,{persist=false}={}){
+    const update={state:'completed',stage:'已读取 T9 译图',cacheKey,outcome:'translated',cacheHit:true,error:'',errorCode:'',workerId:null,leaseId:null,leaseUntil:0,retryAt:0,recovery:job.recovery?{...job.recovery,status:'completed',nextRetryAt:0}:null,updatedAt:this.now()};
+    // A direct cache link must commit before either the job or its source alias is visible.
+    if(persist)this.save({jobs:new Map(this.jobs).set(job.id,{...job,...update})});
+    Object.assign(job,update);
     this.rememberCache(job);
   }
   release(job,stage){Object.assign(job,{state:'queued',stage,leaseId:null,workerId:null,leaseUntil:0,updatedAt:this.now()});}
@@ -174,7 +177,7 @@ export class ImageJobs {
     if(!data.cacheKey||!await this.cache.has(data.cacheKey))return {linked:false};
     // The lightweight lookup must never take ownership away from an active worker.
     if(job.state==='running')return {linked:false};
-    if(job.state!=='completed'||job.cacheKey!==data.cacheKey){this.useCache(job,data.cacheKey);this.save();}
+    if(job.state!=='completed'||job.cacheKey!==data.cacheKey)this.useCache(job,data.cacheKey,{persist:true});
     return {linked:true,job:this.view(job)};
   });}
   claim({workerId},enabled){return this.mutate(async()=>{
