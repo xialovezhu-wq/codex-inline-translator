@@ -66,6 +66,16 @@ describe('top-level page exclusion routing', () => {
     await poll();
     expect(fetch.mock.calls[1][0]).toBe('http://127.0.0.1:1234/v1/state?fields=enabled');
   });
+  test('automatic polling preserves the full GET for long encoded tab URLs', async () => {
+    const url = 'https://example.org/?q=' + '%20'.repeat(2000);
+    chrome.tabs.get.mockResolvedValueOnce({id:7, url});
+    const result = await handleCodexMessage({path:'state', enabledOnly:true}, {tab:{id:7}});
+    expect(result.ok).toBe(true);
+    const [request, options] = fetch.mock.calls[0];
+    expect(options.method).toBe('GET');
+    expect(new URL(request).searchParams.get('fields')).toBeNull();
+    expect(new URL(request).searchParams.get('pageUrl')).toBe(url);
+  });
   test('popup exclusions use the active tab and broadcast invalidation only', async () => {
     expect((await handleCodexMessage({path:'exclusions',body:{action:'add',scope:'page',url:'https://forged.example/'}})).ok).toBe(true);
     expect(JSON.parse(fetch.mock.calls[0][1].body)).toMatchObject({action:'add',scope:'page',url:'https://example.org/current?q=1#section'});

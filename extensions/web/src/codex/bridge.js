@@ -33,7 +33,8 @@ export async function handleCodexMessage({path,body,enabledOnly}, sender = {}) {
       body = {...body, url:pageUrl};
     }
     let requestPath = path === 'state' && pageUrl ? 'state?pageUrl=' + encodeURIComponent(pageUrl) : path;
-    if (path === 'state' && body === undefined && enabledOnly === true) {
+    // Node counts the URL against its HTTP header limit. Leave long GETs unchanged.
+    if (path === 'state' && body === undefined && enabledOnly === true && requestPath.length < 8 * 1024) {
       requestPath += (pageUrl ? '&' : '?') + 'fields=enabled';
     }
     const controller = new AbortController();
