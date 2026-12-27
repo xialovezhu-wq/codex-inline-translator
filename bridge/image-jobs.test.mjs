@@ -583,3 +583,47 @@ test('invalidated no-text OCR is rechecked only when revisited, and survives res
     assert.equal((await restored.enqueue({items:[input('missed')]},true)).jobs[0].outcome,'translated');
   }finally{h.close();}
 });
+
+test('settings summary keeps queue-wide counts and only the visible stage or error',async()=>{
+  const h=setup({concurrency:3});try{
+    const summary=(enabled=true)=>h.queue.snapshot(enabled,{summary:true});
+    assert.deepEqual(await summary(),{enabled:true,available:true,counts:{queued:0,running:0,completed:0,failed:0},jobs:[]});
+    await h.queue.enqueue({items:[input(1),input(2),input(3),input(4)]},true);
+    const first=(await h.queue.claim({workerId:'a'},true)).job;
+    const second=(await h.queue.claim({workerId:'b'},true)).job;
+    const bad=(await h.queue.claim({workerId:'c'},true)).job;
+    await h.queue.heartbeat({...first,stage:'first'},true);
+    await h.queue.heartbeat({...second,stage:'second'},true);
+    h.advance(1);
+    await h.queue.fail({...bad,error:'invalid image'},true);
+    // A newer failure does not take precedence over a running job. Tied jobs retain registration order.
+    assert.deepEqual(await summary(),{
+      enabled:true,available:true,counts:{queued:1,running:2,completed:0,failed:1},jobs:[{state:'running',stage:'first'}],
+    });
+    h.online(false);
+    const offline=await summary();
+    assert.deepEqual(offline,{enabled:true,available:false,counts:{queued:3,running:0,completed:0,failed:1},jobs:[{state:'failed',error:'invalid image'}]});
+    assert.deepEqual(await summary(false),{...offline,enabled:false});
+  }finally{h.close();}
+});
+
+test('settings summary only considers the newest 50 and never trims filtered status replies',async()=>{
+  const h=setup();try{
+    await h.queue.enqueue({items:[input(0)]},true);
+    const active=(await h.queue.claim({workerId:'active'},true)).job;
+    h.advance(1);
+    await h.queue.enqueue({items:Array.from({length:50},(_,i)=>input(i+1))},true);
+    const summary=await h.queue.snapshot(true,{summary:true});
+    assert.equal(summary.counts.running,1);
+    assert.deepEqual(summary.jobs,[]);
+    assert.equal((await h.queue.snapshot(true)).jobs.length,50);
+    for(const filter of [{ids:[active.id]},{imageUrls:[active.imageUrl]}]){
+      const full=await h.queue.snapshot(true,filter);
+      assert.equal(full.jobs[0].imageUrl,active.imageUrl);
+      assert.deepEqual(await h.queue.snapshot(true,{...filter,summary:true}),full);
+    }
+    h.advance(1);
+    await h.queue.heartbeat({...active,stage:'visible again'},true);
+    assert.deepEqual((await h.queue.snapshot(true,{summary:true})).jobs,[{state:'running',stage:'visible again'}]);
+  }finally{h.close();}
+});
