@@ -1111,6 +1111,31 @@ describe("Translator rule styles", () => {
     expect(apiTranslate).not.toHaveBeenCalled();
   });
 
+  test("splits only over-limit plain text lines and preserves blank lines", () => {
+    document.body.innerHTML = '<main id="root"><pre></pre></main>';
+    const pre = document.querySelector("pre");
+    pre.textContent = "abcd. x\r\nabcd. xy" + "\r\n".repeat(5) + "😀中文";
+
+    createTranslator(
+      { transOpen: "false", isPlainText: true },
+      { preInit: true, maxLength: 8 }
+    );
+
+    const chunks = Array.from(pre.children, (node) =>
+      node.tagName === "BR" ? null : node.textContent
+    );
+    expect(chunks).toEqual([
+      "abcd. x",
+      "abcd.",
+      " xy",
+      null,
+      null,
+      null,
+      null,
+      "😀中文",
+    ]);
+  });
+
   test("splits plain text pre content at single line breaks", async () => {
     global.IntersectionObserver = class {
       constructor() {}
