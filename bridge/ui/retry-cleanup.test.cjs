@@ -123,3 +123,24 @@ test('failure re-enables cleanup and displays an uncertain result rather than fa
     assert.equal(h.confirms(), 0);
   } finally { h.dom.window.close(); }
 });
+
+test('settings request a queue summary and still render a full reply from an older bridge', async () => {
+  const h = await harness();
+  try {
+    const text = id => h.window.document.getElementById(id).textContent;
+    h.setQueue(async () => ({ ...initialQueue, jobs: [
+      { id: 'old-1', state: 'failed', error: 'bad image' },
+      { id: 'old-2', state: 'running', stage: '识别中' },
+    ] }));
+    await h.app.refreshImageJobs();
+    const poll = h.calls.filter(call => call.url === '/v1/image-jobs/status').at(-1);
+    assert.equal(poll.options.method, 'POST');
+    assert.deepEqual(JSON.parse(poll.options.body), { summary: true });
+    assert.equal(text('image-jobs-current'), '识别中');
+    h.setQueue(async () => ({ ...initialQueue, available: false, counts: { ...initialQueue.counts, running: 0 }, jobs: [{ state: 'failed', error: 'bad image' }] }));
+    await h.app.refreshImageJobs();
+    assert.equal(text('jobs-running'), '0');
+    assert.equal(text('image-jobs-state'), '等待 T9');
+    assert.equal(text('image-jobs-current'), '最近失败：bad image');
+  } finally { h.dom.window.close(); }
+});
