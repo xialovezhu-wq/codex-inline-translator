@@ -96,9 +96,16 @@ export class ImageJobs {
     return hasExcluded;
   }
   recover(enabled=false){return this.mutate(async()=>{const available=await this.available();this.recoverJobs(enabled,available);return {enabled,available};});}
-  projection(all=[...this.jobs.values()]){
-    const counts={queued:0,running:0,completed:0,failed:0},pending=[];
-    for(const job of all){if(job.state in counts)counts[job.state]++;if(job.state==='queued')pending.push(job);}
+  projection(all=[...this.jobs.values()],includePositions=true){
+    const counts={queued:0,running:0,completed:0,failed:0},pending=includePositions?[]:null;
+    for(const job of all){
+      if(job.state in counts)counts[job.state]++;
+      if(job.state!=='queued')continue;
+      if(pending)pending.push(job);
+      // Retain ordering errors for malformed timestamps from older queue files.
+      else if(typeof job.createdAt!=='number')return this.projection(all);
+    }
+    if(!pending)return {counts,positions:null};
     pending.sort((a,b)=>a.createdAt-b.createdAt);
     const positions=new Map(pending.map((job,index)=>[job.id,index+counts.running]));
     return {counts,positions};
@@ -112,9 +119,12 @@ export class ImageJobs {
     return this.snapshotView(enabled,available,filter);
   }
   snapshotView(enabled,available,filter={}){
-    const all=[...this.jobs.values()],projection=this.projection(all),{counts}=projection;
+    const countsOnly=filter&&!Array.isArray(filter.imageUrls)&&(
+      Array.isArray(filter.ids)?filter.ids.length===0:filter.summary===true
+    );
+    const all=[...this.jobs.values()],projection=this.projection(all,!countsOnly),{counts}=projection;
     let selected=all,clearedImageUrls;
-    if(Array.isArray(filter.ids))selected=selected.filter(j=>filter.ids.includes(j.id));
+    if(Array.isArray(filter.ids))selected=countsOnly?[]:selected.filter(j=>filter.ids.includes(j.id));
     if(Array.isArray(filter.imageUrls)){
       const requested=filter.imageUrls.map(value=>({original:String(value),normalized:httpUrl(value)}));
       const urls=new Set(requested.map(value=>value.normalized));selected=selected.filter(j=>urls.has(j.imageUrl));

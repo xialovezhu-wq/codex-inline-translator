@@ -659,3 +659,32 @@ test('settings summary only considers the newest 50 and never trims filtered sta
     assert.deepEqual((await h.queue.snapshot(true,{summary:true})).jobs,[{state:'running',stage:'visible again'}]);
   }finally{h.close();}
 });
+
+test('counts and summary snapshots skip position keys but preserve full filtered replies',async()=>{
+  const h=setup({concurrency:2});try{
+    await h.queue.enqueue({items:[input(1),input(2),input(3)]},true);
+    const active=(await h.queue.claim({workerId:'a'},true)).job;
+    const [,first,last]=h.queue.jobs.values();
+    let keyReads=0;
+    const key=first.id;
+    Object.defineProperty(first,'id',{get(){keyReads++;return key;}});
+    const counts={queued:2,running:1,completed:0,failed:0};
+    assert.deepEqual(await h.queue.snapshot(true,{ids:[]}),{
+      enabled:true,available:true,paused:false,concurrency:2,counts,total:3,clearedCount:0,jobs:[],
+    });
+    assert.deepEqual(await h.queue.snapshot(true,{summary:true}),{
+      enabled:true,available:true,counts,jobs:[{state:'running',stage:active.stage}],
+    });
+    assert.equal(keyReads,0);
+    const filtered=await h.queue.snapshot(true,{ids:[last.id],summary:true});
+    assert.equal(filtered.jobs[0].position,2);
+    assert.ok(keyReads>0);
+    await assert.rejects(h.queue.snapshot(true,{ids:[],imageUrls:['file:///private'],summary:true}),/地址无效/);
+    h.advance(101);
+    assert.equal((await h.queue.snapshot(true,{ids:[]})).counts.queued,3);
+    // A malformed persisted timestamp still fails the original queue ordering.
+    first.createdAt={toString:null};
+    await assert.rejects(h.queue.snapshot(true,{ids:[]}),TypeError);
+    await assert.rejects(h.queue.snapshot(true,{summary:true}),TypeError);
+  }finally{h.close();}
+});
