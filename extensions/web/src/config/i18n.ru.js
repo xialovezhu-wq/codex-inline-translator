@@ -586,6 +586,7 @@ export const RU_I18N = {
   paste: `Вставить`,
   submit: `Отправить`,
   collect: `Сохранить`,
+  favorite_word_retry: `Статус сохранения неизвестен. Проверить ещё раз`,
   favorite_word_lookup_loading: `Ищем значение…`,
   favorite_word_lookup_unavailable: `Выбранный словарь не может найти это слово.`,
   favorite_word_definition_not_found: `Значение не найдено.`,

@@ -1262,9 +1262,7 @@ export class YouTubeSubtitleList {
     list.style.cssText = `display: flex; flex-direction: column; gap: 16px; padding: 16px 0; width: 100%;`;
 
     // 快照只供本轮绘制。点击收藏时仍须读最新词库。
-    const favorites = this.vocabulary.length
-      ? getWordsWithDefault().catch(() => Object.create(null))
-      : null;
+    const favorites = this.vocabulary.length ? getWordsWithDefault() : null;
     this.vocabulary.forEach((item) => {
       const itemEl = this._createVocabItemElement(
         item,

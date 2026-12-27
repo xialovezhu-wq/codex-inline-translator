@@ -1,6 +1,6 @@
 import { YouTubeSubtitleList } from "./YouTubeSubtitleList";
 import { apiMicrosoftDict } from "../apis/index.js";
-import { EVENT_FAVORITE_WORD_CHANGE } from "../config";
+import { EVENT_FAVORITE_WORD_CHANGE, newI18n } from "../config";
 
 jest.mock("../libs/storage.js", () => ({
   getSettingWithDefault: jest.fn(() => Promise.resolve({ darkMode: "light" })),
@@ -386,7 +386,7 @@ describe("YouTubeSubtitleList", () => {
     storage.getWordsWithDefault.mockRejectedValueOnce(new Error("offline"));
     manager._renderVocabulary();
     await flushPromises();
-    expect(favoriteStates()).toEqual(["false", "false"]);
+    expect(favoriteStates()).toEqual([null, null]);
     expect(storage.getWordsWithDefault).toHaveBeenCalledTimes(1);
     expect(storage.setWords).not.toHaveBeenCalled();
 
@@ -394,6 +394,43 @@ describe("YouTubeSubtitleList", () => {
     manager._renderVocabulary();
     await flushPromises();
     expect(favoriteStates()).toEqual(["true", "false"]);
+    manager.destroy();
+  });
+
+  test("retrying an unknown favorite never toggles a saved word", async () => {
+    const storage = require("../libs/storage.js");
+    const i18n = newI18n("zh");
+    const manager = new YouTubeSubtitleList(createVideoElement(), i18n);
+    manager.initialize([subtitle]);
+    manager.addWord("ready");
+    favoriteWords = { ready: { definition: "已保存" } };
+    storage.getWordsWithDefault.mockRejectedValueOnce(new Error("offline"));
+    Array.from(manager.container.querySelectorAll("button"))
+      .find((b) => b.textContent === i18n("vocabulary_book"))
+      .click();
+    await flushPromises();
+    const button = document.querySelector(".kiss-favorite-word-button");
+    button.focus();
+    expect(document.activeElement).toBe(button);
+    expect(button.tabIndex).toBe(0);
+    expect(button.getAttribute("aria-label")).toMatch(/未知.*重试/);
+    expect(button.hasAttribute("aria-pressed")).toBe(false);
+    storage.getWordsWithDefault.mockRejectedValueOnce(new Error("still offline"));
+    button.click();
+    await flushPromises();
+    expect(button.hasAttribute("aria-pressed")).toBe(false);
+    expect(button.disabled).toBe(false);
+    button.click();
+    expect(button.disabled).toBe(true);
+    await flushPromises();
+
+    expect(storage.setWords).not.toHaveBeenCalled();
+    expect(storage.debounceSyncMeta).not.toHaveBeenCalled();
+    expect(storage.getWordsWithDefault).toHaveBeenCalledTimes(3);
+    expect(favoriteWords.ready.definition).toBe("已保存");
+    expect(button.disabled).toBe(false);
+    expect(button.getAttribute("aria-pressed")).toBe("true");
+    expect(button.getAttribute("aria-label")).toBe("收藏");
     manager.destroy();
   });
 
