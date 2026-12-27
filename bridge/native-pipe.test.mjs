@@ -30,15 +30,33 @@ test('a live browser receives complete frames for fragmented and pipelined reque
   assert.deepEqual(fatal,[]);
 });
 
-for(const event of ['end','close','stop']){
+test('normal input EOF preserves pending success and error frames on a live output',async t=>{
+  const success=Promise.withResolvers(), failure=Promise.withResolvers();
+  let count=0;
+  const {input,output,replies,fatal}=host(t,{connect:()=>++count===1?success.promise:failure.promise});
+  input.end(Buffer.concat([request,request]));
+  await tick();
+  assert.equal(input.readableEnded,true);
+  assert.equal(input.closed,true);
+  assert.equal(output.writable,true);
+  assert.equal(count,2);
+  success.resolve({ok:true});
+  await tick();
+  failure.reject(new Error('unavailable'));
+  await tick();
+  assert.deepEqual(replies,[frame({ok:true}),frame({error:'unavailable'})]);
+  assert.deepEqual(fatal,[]);
+  assert.equal(output.listenerCount('error'),0);
+});
+
+for(const event of ['close','stop']){
   test('browser '+event+' suppresses late success and failure replies',async t=>{
     const success=Promise.withResolvers(), failure=Promise.withResolvers();
     let count=0;
     const {input,stop,replies,fatal}=host(t,{connect:()=>++count===1?success.promise:failure.promise});
     input.write(Buffer.concat([request,request]));
     assert.equal(count,2);
-    if(event==='end')input.end();
-    else if(event==='close')input.destroy();
+    if(event==='close')input.destroy();
     else stop();
     await tick();
     success.resolve({ok:true});failure.reject(new Error('late failure'));
@@ -47,6 +65,22 @@ for(const event of ['end','close','stop']){
     assert.deepEqual(fatal,[]);
   });
 }
+
+test('a broken output after normal input EOF consumes EPIPE and suppresses later replies',async t=>{
+  const first=Promise.withResolvers(), second=Promise.withResolvers();
+  const output=new Writable({write(_chunk,_encoding,done){done(brokenPipe());}});
+  const write=t.mock.method(output,'write');
+  let count=0;
+  const {input,fatal}=host(t,{output,connect:()=>++count===1?first.promise:second.promise});
+  input.end(Buffer.concat([request,request]));
+  await tick();
+  first.resolve({ok:true});
+  await tick();
+  second.resolve({ok:true});
+  await tick();
+  assert.equal(write.mock.callCount(),1);
+  assert.deepEqual(fatal,[]);
+});
 
 test('a failed write after input closes handles the asynchronous EPIPE',async t=>{
   const started=Promise.withResolvers();

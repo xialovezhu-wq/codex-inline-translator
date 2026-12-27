@@ -25,7 +25,7 @@ export function handleNativeMessage(message,connect=connectNativeHost){
 }
 
 export function serveNativeMessages({input=process.stdin,output=process.stdout,connect=connectNativeHost,onFatal=()=>process.exit(1)}={}){
-  let buffer=Buffer.alloc(0), stopped=false, writing=0;
+  let buffer=Buffer.alloc(0), stopped=false, pending=0, writing=0;
   function detachOutput(){
     output.off('error',writeFailed);
     output.off('close',closed);
@@ -34,12 +34,17 @@ export function serveNativeMessages({input=process.stdin,output=process.stdout,c
     if(stopped)return;
     stopped=true;
     input.off('data',receive);
-    input.off('end',stop);
-    input.off('close',stop);
+    input.off('end',inputClosed);
+    input.off('close',inputClosed);
     input.pause();
     output.off('finish',stop);
     // destroy(error) can queue an error event before stop() runs.
     if(!writing&&!output.errored)detachOutput();
+  }
+  function inputClosed(){
+    input.off('data',receive);
+    // Normal EOF can also auto-close stdin while the peer still reads stdout.
+    if(!input.readableEnded||!pending)stop();
   }
   function closed(){stop();detachOutput();}
   function writeFailed(error){
@@ -47,7 +52,7 @@ export function serveNativeMessages({input=process.stdin,output=process.stdout,c
     if(error.code!=='EPIPE')onFatal(error);
   }
   function respond(value){
-    if(stopped||input.destroyed||output.destroyed||output.writableEnded)return;
+    if(stopped||(input.destroyed&&!input.readableEnded)||output.destroyed||output.writableEnded)return;
     const data=Buffer.from(JSON.stringify(value)),header=Buffer.alloc(4);
     header.writeUInt32LE(data.length);
     writing++;
@@ -60,6 +65,15 @@ export function serveNativeMessages({input=process.stdin,output=process.stdout,c
       });
     }catch(error){writeFailed(error);}
   }
+  async function handleFrame(raw){
+    pending++;
+    try{respond(await handleNativeMessage(JSON.parse(raw),connect));}
+    catch(error){respond({error:error.message});}
+    finally{
+      pending--;
+      if(input.readableEnded&&!pending)stop();
+    }
+  }
   const receive=chunk=>{
     buffer=Buffer.concat([buffer,chunk]);
     while(!stopped&&buffer.length>=4){
@@ -67,14 +81,14 @@ export function serveNativeMessages({input=process.stdin,output=process.stdout,c
       if(length>1048576){respond({error:'Native message too large'});stop();onFatal();return;}
       if(buffer.length<length+4)return;
       const raw=buffer.subarray(4,length+4);buffer=buffer.subarray(length+4);
-      void (async()=>{try{respond(await handleNativeMessage(JSON.parse(raw),connect));}catch(error){respond({error:error.message});}})();
+      void handleFrame(raw);
     }
   };
   output.on('error',writeFailed);
   output.once('close',closed);
   output.once('finish',stop);
-  input.once('end',stop);
-  input.once('close',stop);
+  input.once('end',inputClosed);
+  input.once('close',inputClosed);
   input.on('data',receive);
   return stop;
 }
