@@ -137,8 +137,8 @@ describe('settings store', () => {
       runtime: {},
       storage: {
         local: {
-          get(keys: string, callback: (items: Record<string, unknown>) => void) {
-            callback({ [keys]: storage[keys] });
+          get(keys: string[], callback: (items: Record<string, unknown>) => void) {
+            callback(Object.fromEntries(keys.filter(key => key in storage).map(key => [key, storage[key]])));
           },
           set(items: Record<string, unknown>, callback: () => void) {
             Object.assign(storage, items);

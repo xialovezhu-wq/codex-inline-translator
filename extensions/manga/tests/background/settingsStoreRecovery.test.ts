@@ -12,8 +12,7 @@ describe('settings store initialization recovery', () => {
       storage: {
         local: {
           get(keys: string[], callback: (items: Record<string, unknown>) => void) {
-            const key = keys[0]!;
-            callback({ [key]: storage[key] });
+            callback(Object.fromEntries(keys.filter(key => key in storage).map(key => [key, storage[key]])));
           },
           set(items: Record<string, unknown>, callback: () => void) {
             setAttempts += 1;
