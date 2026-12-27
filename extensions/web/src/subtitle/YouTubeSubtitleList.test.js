@@ -63,6 +63,13 @@ function renderVisibleSubtitleItems(manager) {
   manager._renderVirtualSubtitles(true);
 }
 
+function favoriteStates() {
+  return Array.from(
+    document.querySelectorAll(".kiss-favorite-word-button"),
+    (b) => b.getAttribute("aria-pressed")
+  );
+}
+
 async function flushPromises() {
   await Promise.resolve();
   await Promise.resolve();
@@ -314,6 +321,80 @@ describe("YouTubeSubtitleList", () => {
       EVENT_FAVORITE_WORD_CHANGE,
       handleFavoriteChange
     );
+  });
+
+  test("reads favorites once per visible vocabulary render and skips hidden lists", async () => {
+    const { getWordsWithDefault } = require("../libs/storage.js");
+    const manager = new YouTubeSubtitleList(createVideoElement(), (key) => key);
+    manager.initialize([]);
+    favoriteWords = { ready: true, later: false };
+    manager.addWord("ready");
+    manager.setBilingualSubtitles([subtitle]);
+    manager.addWord("later");
+    manager.addWord("missing");
+    expect(getWordsWithDefault).not.toHaveBeenCalled();
+
+    Array.from(manager.container.querySelectorAll("button"))
+      .find((b) => b.textContent === "vocabulary_book")
+      .click();
+    expect(favoriteStates()).toHaveLength(3);
+    await flushPromises();
+    expect(getWordsWithDefault).toHaveBeenCalledTimes(1);
+    expect(favoriteStates()).toEqual(["true", "false", "false"]);
+
+    favoriteWords = { later: true };
+    manager.addWord("later", "/later/");
+    await flushPromises();
+    expect(getWordsWithDefault).toHaveBeenCalledTimes(2);
+    expect(favoriteStates()).toEqual(["false", "true", "false"]);
+    manager.destroy();
+  });
+
+  test("a click uses current storage even when the initial read finishes last", async () => {
+    const storage = require("../libs/storage.js");
+    const manager = new YouTubeSubtitleList(createVideoElement());
+    manager.initialize([subtitle]);
+    expect(storage.getWordsWithDefault).not.toHaveBeenCalled();
+    manager.addWord("ready");
+    let finishRead;
+    const initial = new Promise((resolve) => {
+      finishRead = resolve;
+    });
+    storage.getWordsWithDefault.mockReturnValueOnce(initial);
+    manager._renderVocabulary();
+    const button = document.querySelector(".kiss-favorite-word-button");
+    favoriteWords = { other: true };
+    button.click();
+    expect(button.disabled).toBe(true);
+    await flushPromises();
+    finishRead({});
+    await flushPromises();
+
+    expect(storage.setWords).toHaveBeenCalledTimes(1);
+    expect(favoriteWords).toEqual({ other: true, ready: expect.any(Object) });
+    expect(button.getAttribute("aria-pressed")).toBe("true");
+    expect(button.disabled).toBe(false);
+    manager.destroy();
+  });
+
+  test("a failed initial read does not retry per card or poison the next render", async () => {
+    const storage = require("../libs/storage.js");
+    const manager = new YouTubeSubtitleList(createVideoElement());
+    manager.initialize([subtitle]);
+    manager.addWord("ready");
+    manager.addWord("later");
+    storage.getWordsWithDefault.mockRejectedValueOnce(new Error("offline"));
+    manager._renderVocabulary();
+    await flushPromises();
+    expect(favoriteStates()).toEqual(["false", "false"]);
+    expect(storage.getWordsWithDefault).toHaveBeenCalledTimes(1);
+    expect(storage.setWords).not.toHaveBeenCalled();
+
+    favoriteWords = { ready: true };
+    manager._renderVocabulary();
+    await flushPromises();
+    expect(favoriteStates()).toEqual(["true", "false"]);
+    manager.destroy();
   });
 
   test("clears word tooltip when the subtitle list scrolls away from the hovered word", async () => {

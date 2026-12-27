@@ -40,8 +40,11 @@ function notifyFavoriteWordChange(word, isFavorite) {
   );
 }
 
-export async function isFavoriteWord(word) {
-  const words = await getWordsWithDefault();
+export async function isFavoriteWord(
+  word,
+  wordsPromise = getWordsWithDefault()
+) {
+  const words = await wordsPromise;
   return Boolean(words[word]);
 }
 
@@ -69,7 +72,12 @@ export async function toggleFavoriteWord(word, data = {}) {
   return true;
 }
 
-export function createFavoriteButton({ word, data, i18n = () => "" }) {
+export function createFavoriteButton({
+  word,
+  data,
+  i18n = () => "",
+  initialFavorite = isFavoriteWord(word),
+}) {
   const button = document.createElement("button");
   button.type = "button";
   button.className = "kiss-favorite-word-button";
@@ -84,11 +92,9 @@ export function createFavoriteButton({ word, data, i18n = () => "" }) {
   };
 
   let hasUserToggled = false;
-  const refresh = async () => {
-    const isFavorite = await isFavoriteWord(word);
+  initialFavorite.then((isFavorite) => {
     if (!hasUserToggled) render(isFavorite);
-  };
-  refresh();
+  });
 
   button.addEventListener("click", async (event) => {
     event.preventDefault();

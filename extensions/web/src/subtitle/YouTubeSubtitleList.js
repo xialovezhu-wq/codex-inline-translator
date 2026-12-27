@@ -1,14 +1,14 @@
 import { logger } from "../libs/log.js";
 import { downloadBlobFile } from "../libs/utils.js";
 import { buildBilingualVtt, buildTranslationOnlyVtt } from "./vtt.js";
-import { getSettingWithDefault } from "../libs/storage.js";
+import { getSettingWithDefault, getWordsWithDefault } from "../libs/storage.js";
 import { trustedTypesHelper } from "../libs/trustedTypes.js";
 import {
   addWordHoverStyles,
   WordTooltipController,
   wrapWordsWithSpans,
 } from "./wordHover.js";
-import { createFavoriteButton } from "./favoriteWords.js";
+import { createFavoriteButton, isFavoriteWord } from "./favoriteWords.js";
 
 /**
  * YouTube 字幕列表管理器
@@ -715,8 +715,12 @@ export class YouTubeSubtitleList {
     ul.replaceChildren();
     this._renderSubtitlesInChunks(ul);
 
-    // 5. 渲染生词本列表卡片
-    this._renderVocabulary();
+    // 字幕晚于生词到达时，等切换到生词面板再读收藏。
+    if (this.vocabulary.length && this.activeTab !== "vocabulary") {
+      this._vocabularyDirty = true;
+    } else {
+      this._renderVocabulary();
+    }
   }
 
   /**
@@ -1257,8 +1261,15 @@ export class YouTubeSubtitleList {
     const list = document.createElement("div");
     list.style.cssText = `display: flex; flex-direction: column; gap: 16px; padding: 16px 0; width: 100%;`;
 
+    // 快照只供本轮绘制。点击收藏时仍须读最新词库。
+    const favorites = this.vocabulary.length
+      ? getWordsWithDefault().catch(() => Object.create(null))
+      : null;
     this.vocabulary.forEach((item) => {
-      const itemEl = this._createVocabItemElement(item);
+      const itemEl = this._createVocabItemElement(
+        item,
+        isFavoriteWord(item.word, favorites)
+      );
       list.appendChild(itemEl);
     });
 
@@ -1269,7 +1280,7 @@ export class YouTubeSubtitleList {
   /**
    * 创建单个生词条目的卡片面板
    */
-  _createVocabItemElement(item) {
+  _createVocabItemElement(item, initialFavorite) {
     const vocabItem = document.createElement("div");
     vocabItem.style.cssText = `border-bottom: 1px solid var(--kt-divider); word-wrap: break-word; word-break: break-word;`;
 
@@ -1283,6 +1294,7 @@ export class YouTubeSubtitleList {
     wordLine.appendChild(wordEl);
     const favoriteButton = createFavoriteButton({
       word: item.word,
+      initialFavorite,
       data: {
         timestamp: item.timestamp,
         phonetic: item.phonetic,
