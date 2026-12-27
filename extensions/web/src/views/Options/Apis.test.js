@@ -27,10 +27,6 @@ jest.mock("../../hooks/Api", () => ({
   useApiItem: jest.fn(),
 }));
 
-jest.mock("../../hooks/Prompt", () => ({
-  usePromptList: () => ({ prompts: [] }),
-}));
-
 jest.mock("../../hooks/Confirm", () => ({
   useConfirm: () => jest.fn(),
 }));
@@ -42,11 +38,14 @@ jest.mock("../../hooks/Alert", () => ({
   }),
 }));
 
-jest.mock("../../hooks/Setting", () => ({
-  useSetting: () => ({
-    setting: { prompts: [], subtitleSetting: {}, uiLang: "zh" },
-  }),
-}));
+jest.mock("../../hooks/Setting", () => {
+  const prompts = Object.freeze([]);
+  return {
+    useSetting: () => ({
+      setting: { prompts, subtitleSetting: {}, uiLang: "zh" },
+    }),
+  };
+});
 
 jest.mock("../../apis", () => ({
   apiTranslate: jest.fn(),
@@ -400,6 +399,19 @@ describe("Apis model list", () => {
         },
       });
     });
+
+    // Changing the model must leave built-in prompts visible without custom presets.
+    const defaults = {
+      nobatchPromptSlug: "Non-batch translation",
+      batchPromptSlug: "Batch translation (JSON)",
+      subtitlePromptSlug: "Subtitle AI segmentation",
+      dictPromptSlug: "AI English-Chinese Dictionary",
+    };
+    for (const [field, label] of Object.entries(defaults)) {
+      const input = getInput(view.container, field);
+      const selected = input.parentElement.querySelector('[role="combobox"]');
+      expect(selected.textContent).toBe(label);
+    }
 
     const saveButton = getSaveButton(view.container);
     await act(async () => {
