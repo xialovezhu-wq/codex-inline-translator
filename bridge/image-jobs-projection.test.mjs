@@ -75,6 +75,28 @@ test('clock reversals and ties preserve stable global positions independently of
   await assert.rejects(order({ids:['missing']}),TypeError);
 });
 
+test('recent and summary windows keep middle updates and the earliest ties at the cutoff',async()=>{
+  const h=setup(),first=await h.enqueue(0,50);
+  h.advance(7);
+  const middle=await h.enqueue(50,3);
+  h.advance(-7);
+  const last=await h.enqueue(53,50);
+  const result=await h.queue.snapshot(true);
+  assert.deepEqual(result.jobs.map(j=>j.id),[...middle,...first.slice(0,47)].map(j=>j.id));
+  assert.deepEqual(result.jobs.slice(0,3).map(j=>j.position),[100,101,102]);
+  const active=(await h.queue.claim({workerId:'worker'},true)).job;
+  assert.equal(active.id,first[0].id);
+  assert.deepEqual((await h.queue.snapshot(true,{summary:true})).jobs,[{state:'running',stage:active.stage}]);
+  // A non-numeric persisted update needs the original comparator, even outside the window.
+  const old=h.queue.jobs.get(last.at(-1).id);
+  old.updatedAt='1008';
+  assert.equal((await h.queue.snapshot(true)).jobs[0].id,old.id);
+  old.updatedAt={toString:null};
+  await assert.rejects(h.queue.snapshot(true),TypeError);
+  await assert.rejects(h.queue.snapshot(true,{summary:true}),TypeError);
+  assert.equal((await h.queue.snapshot(true,{ids:[active.id]})).jobs[0].state,'running');
+});
+
 test('repeated status reads reflect lease expiry, exclusions, availability and recovery immediately',async()=>{
   const h=setup(),[a,b]=await h.enqueue(0,2);
   const active=(await h.queue.claim({workerId:'worker'},true)).job;
