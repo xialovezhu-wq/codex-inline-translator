@@ -1,16 +1,7 @@
 import { afterEach, expect, it, vi } from 'vitest';
-import { localRequest } from '../../apps/extension/src/codex/bridge';
-import type { ExtensionBrowserApi } from '../../apps/extension/src/shared/extensionRuntime';
+import { imageJobHttp } from './imageJobHttp';
 
-const { download, entered } = vi.hoisted(() => ({
-  download: vi.fn(), entered: vi.fn<(kind: string, signal: AbortSignal) => void>(),
-}));
-vi.mock('../../apps/extension/src/codex/bridge', () => ({
-  localRequest: vi.fn(), localTranslationStream: vi.fn(),
-}));
-vi.mock('../../apps/extension/src/background/images/imageDownloader', () => ({
-  createImageDownloader: () => ({ download }),
-}));
+const entered = vi.hoisted(() => vi.fn<(kind: string, signal: AbortSignal) => void>());
 vi.mock(import('../../apps/extension/src/background/imageJobs/sharedImageSource'), async load => {
   const source = await load();
   return {
@@ -43,23 +34,15 @@ it.each([
 ])('shares original image bytes across background consumers only when safe: $name', async ({ changes, transfers, expire }) => {
   const page = { id: 'img', pageUrl: 'https://reader.test/', imageUrl: 'https://cdn.test/p.png', referrerPolicy: 'no-referrer' };
   const claims = [{ ...page, ...changes, leaseId: 'lease' }];
-  const suspend = vi.fn<(listener: () => void) => void>();
-  vi.stubGlobal('chrome', { runtime: {
-    onMessage: { addListener: vi.fn() }, onSuspend: { addListener: suspend },
-  } } satisfies ExtensionBrowserApi);
   let release!: () => void;
   const waiting = new Promise<void>(resolve => { release = resolve; });
-  download.mockImplementation(async (image, sender) => {
-    await waiting;
-    return { base64: btoa(sender.documentUrl + image.referrerPolicy), contentType: 'image/png' };
-  });
   let loseLease = false;
   const link = vi.fn();
   const get = vi.fn();
-  vi.mocked(localRequest).mockImplementation(async (path, body, signal) => {
+  const http = imageJobHttp(page.imageUrl, async (path, body, signal) => {
     const ready = { enabled: true, available: true };
     if (path === 'image-jobs/claim') return { ...ready, job: claims.shift() ?? null };
-    if (path === 'image-jobs/status') return { ...ready, counts: { running: 0, queued: 0 }, jobs: [{ ...page, state: 'queued' }] };
+    if (path === 'image-jobs/status') return { ...ready, counts: { running: 0, queued: 1 }, jobs: [{ ...page, state: 'queued' }] };
     if (path === 'image-jobs/heartbeat') return { ...ready, accepted: !loseLease };
     if (path === 'image-jobs/fail') return { accepted: true };
     if (path === 'image-jobs/cache-link') { link(body); return { linked: false }; }
@@ -68,7 +51,7 @@ it.each([
       return new Promise(resolve => signal!.addEventListener('abort', () => resolve({ hit: false }), { once: true }));
     }
     throw new Error(path);
-  });
+  }, waiting);
 
   const { initializeBackground } = await import('../../apps/extension/src/background');
   vi.useFakeTimers({ toFake: ['setInterval', 'clearInterval'] });
@@ -76,7 +59,7 @@ it.each([
     initializeBackground({ ensureHost: vi.fn(), closeHost: vi.fn(), matchesHostPort: () => false });
     await vi.waitFor(() => {
       expect(entered.mock.calls.map(([kind]) => kind).sort()).toEqual(['heavy', 'probe']);
-      expect(download).toHaveBeenCalled();
+      expect(http.download).toHaveBeenCalled();
     });
     if (expire) {
       loseLease = true;
@@ -88,10 +71,10 @@ it.each([
       expect(link).toHaveBeenCalledWith(expect.objectContaining({ id: page.id, cacheKey: expect.any(String) }));
       expect(get).toHaveBeenCalledTimes(expire ? 0 : 1);
     });
-    expect(download).toHaveBeenCalledTimes(transfers);
+    expect(http.download).toHaveBeenCalledTimes(transfers);
     if (!expire) expect(link.mock.calls[0]![0].cacheKey === get.mock.calls[0]![0].key).toBe(transfers === 1);
   } finally {
-    for (const [stop] of suspend.mock.calls) stop();
+    http.stop();
     release();
   }
 });
