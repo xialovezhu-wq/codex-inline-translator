@@ -66,6 +66,7 @@ export class ImageJobs {
   recoverJobs(enabled,available){
     let changed=false;
     for(const job of this.jobs.values()){
+      if(job.state==='completed')continue;
       if(job.state==='running'&&job.leaseUntil<this.now()){this.release(job,'后台连接恢复后继续');changed=true;}
       if(!this.pageAllowed(job.pageUrl)){
         if(['queued','running'].includes(job.state)&&job.stage!=='此网页已设为不翻译'){this.release(job,'此网页已设为不翻译');changed=true;}
