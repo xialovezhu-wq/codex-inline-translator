@@ -161,4 +161,40 @@ describe('buildStageTimingCardData', () => {
       '文字排版：200ms',
     ].join('\n'));
   });
+
+  it('keeps preview latency and mask selection visible without counting their time twice', () => {
+    const timings: StageTiming[] = [
+      { stage: 'load', label: '加载图片', durationMs: 100 },
+      { stage: 'first_preview', label: '从开始处理到首段译图', durationMs: 900 },
+      { stage: 'translate', label: '翻译', durationMs: 1000 },
+      { stage: 'mask_select', label: '保留无需翻译的原文区域', durationMs: 50 },
+      { stage: 'parallel', label: '并行处理', durationMs: 1100 },
+      { stage: 'typeset', label: '文字排版', durationMs: 200 },
+    ];
+
+    const card = buildStageTimingCardData(1500, timings, [], true);
+    expect(card.totalDurationMs).toBe(1500);
+    expect(card.stageTotalMs).toBe(1400);
+    expect(card.stages.map(({ stage, durationMs }) => [stage, durationMs])).toEqual([
+      ['load', 100], ['first_preview', 900], ['mask_select', 50], ['parallel', 1100], ['typeset', 200],
+    ]);
+    const [, preview, selection, parallel, typeset] = card.stages;
+    expect(preview?.widthPercent).toBe(0);
+    expect(selection?.widthPercent).toBe(0);
+    expect(preview?.percentText).toContain('累计');
+    expect(selection?.percentText).toContain('并行');
+    expect(parallel?.offsetPercent).toBeCloseTo(100 * 100 / 1400);
+    expect(parallel?.widthPercent).toBeCloseTo(1100 * 100 / 1400);
+    expect(typeset?.offsetPercent).toBeCloseTo(1200 * 100 / 1400);
+  });
+
+  it('counts standalone mask selection but never treats a cumulative preview as a separate interval', () => {
+    const card = buildStageTimingCardData(200, [
+      { stage: 'load', label: '加载图片', durationMs: 100 },
+      { stage: 'first_preview', label: '首段译图', durationMs: 140 },
+      { stage: 'mask_select', label: '选择区域', durationMs: 50 },
+    ], [], false);
+    expect(card.stageTotalMs).toBe(150);
+    expect(card.stages[2]?.widthPercent).toBeCloseTo(100 / 3);
+  });
 });
