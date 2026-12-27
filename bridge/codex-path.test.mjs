@@ -46,6 +46,18 @@ test('finds the nested macOS desktop CLI with no PATH alternative',t=>{
 test('a usable explicit selection takes precedence over all bundles and PATH',t=>{
   assert.equal(discover(t,{files:[preferred,desktop,legacy,standalone,first],explicit:preferred}),preferred);
 });
+for(const [reason,layout] of [
+  ['not executable',{disabled:[preferred]}],
+  ['a directory',{directories:[preferred]}],
+  ['missing',{}],
+]){
+  test('an explicit path that is '+reason+' reports the selection instead of substituting another CLI',t=>{
+    const files=[legacy,desktop,standalone,first];
+    assert.throws(()=>discover(t,{...layout,files,explicit:preferred}),
+      error=>error.message.includes(preferred)&&/不可执行|不可用|不存在/.test(error.message));
+    assert.equal(discover(t,{...layout,files}),legacy);
+  });
+}
 test('both older app layouts remain usable before PATH',t=>{
   assert.equal(discover(t,{files:[legacy,standalone,first]}),legacy);
   assert.equal(discover(t,{files:[standalone,first]}),standalone);

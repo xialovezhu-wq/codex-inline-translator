@@ -18,8 +18,7 @@ export function childEnvironment(env = process.env) {
 }
 
 export function discoverCodex(explicit) {
-  const candidates = [
-    explicit,
+  const candidates = explicit ? [explicit] : [
     '/Applications/ChatGPT.app/Contents/Resources/codex',
     '/Applications/ChatGPT.app/Contents/Resources/codex-cli/CodexCLI.app/Contents/MacOS/codex',
     '/Applications/Codex.app/Contents/Resources/codex',
@@ -33,6 +32,7 @@ export function discoverCodex(explicit) {
       return true;
     } catch { return false; }
   });
+  if (!path && explicit) throw new Error(`指定的 Codex CLI 路径不可用，请检查文件是否存在并可执行：${explicit}`);
   if (!path) throw new Error('未找到官方 Codex CLI。请安装或在设置中指定 Codex 可执行文件。');
   return path;
 }
