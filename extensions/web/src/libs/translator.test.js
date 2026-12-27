@@ -863,6 +863,113 @@ describe("Translator rule styles", () => {
     expect(requestedTexts).toContain("Nested paragraph");
   });
 
+  test.each(["true", "false"])(
+    "preserves request order for a new child of a visible parent (autoScan=%s)",
+    async (autoScan) => {
+      const pending = new Set();
+      let notify;
+      global.IntersectionObserver = class {
+        constructor(callback) {
+          notify = () => {
+            const entries = Array.from(pending, (target) => ({
+              target,
+              isIntersecting: true,
+            }));
+            pending.clear();
+            callback(entries);
+          };
+        }
+        observe(node) {
+          pending.add(node);
+        }
+        unobserve(node) {
+          pending.delete(node);
+        }
+        disconnect() {
+          pending.clear();
+        }
+      };
+
+      document.body.innerHTML =
+        '<main id="root"><div>Parent <em>a</em><em>b</em></div></main>';
+      const translator = createTranslator({
+        autoScan,
+        selector: "div, p",
+        transOpen: "false",
+        hasRichText: "false",
+      });
+      notify();
+      await flushAsync();
+      translator.enable();
+
+      const parent = document.querySelector("#root > div");
+      const [first, second] = parent.querySelectorAll("em");
+      first.firstChild.nodeValue = "one";
+      second.firstChild.nodeValue = "two";
+      parent.insertAdjacentHTML("beforeend", "<p>New child</p>");
+      await Promise.resolve();
+      await flushAsync();
+
+      // Deliver intersections only after the entire mutation batch was scanned.
+      notify();
+      await flushAsync();
+      expect(apiTranslate.mock.calls.map(([args]) => args.text)).toEqual([
+        "New child",
+        "Parent onetwo",
+      ]);
+    }
+  );
+
+  test("coalesces adjacent inline edits per idle batch and observes the latest text", async () => {
+    document.body.innerHTML =
+      '<main id="root"><p>Start <em>one</em> <em>two</em></p></main>';
+    const translator = createTranslator({ transOpen: "false" });
+    await flushAsync();
+    const paragraph = document.querySelector("p");
+    const [a, b] = paragraph.querySelectorAll("em");
+    const query = jest.spyOn(paragraph, "querySelectorAll");
+    const scans = () =>
+      query.mock.calls.filter(
+        ([selector]) => selector === `.${Translator.KISS_CLASS.warpper}`
+      ).length;
+
+    a.firstChild.nodeValue = "first";
+    b.firstChild.nodeValue = "second";
+    await Promise.resolve(); // Let MutationObserver enqueue the idle callback.
+    await flushAsync();
+    expect(scans()).toBe(1);
+
+    b.firstChild.nodeValue = "latest";
+    await Promise.resolve();
+    await flushAsync();
+    expect(scans()).toBe(2);
+    query.mockRestore();
+
+    translator.enable();
+    await flushAsync();
+    expect(apiTranslate).toHaveBeenCalledTimes(1);
+    expect(apiTranslate.mock.calls[0][0].text).toMatch(/first.*latest/);
+  });
+
+  test("rescans a restored paragraph when another edit exposes nested backup text", async () => {
+    const wrap = (content) =>
+      `<kiss-translator class="kiss-translator-wrapper notranslate"><font class="kiss-translator-inner">translated</font><template class="kiss-translator-backup">${content}</template></kiss-translator>`;
+    const original = `<span style="display:block">Original ${wrap("Nested original")}</span>`;
+    document.body.innerHTML = `<main id="root"><p>${wrap(original)} tail <em>a</em> <em>b</em></p></main>`;
+    createTranslator({ transOpen: "false", transOnly: "true" });
+    await flushAsync();
+
+    const [a, b] = document.querySelectorAll("em");
+    a.firstChild.nodeValue = "first";
+    b.firstChild.nodeValue = "second";
+    await Promise.resolve();
+    await flushAsync();
+    expect(document.querySelector("p").textContent).toBe(
+      "Original Nested original tail first second"
+    );
+    expect(apiTranslate).not.toHaveBeenCalled();
+  });
+
   test("adopts restored translation wrappers without retranslating", async () => {
     document.body.innerHTML = `
       <main id="root">
