@@ -32,6 +32,7 @@ export type InternalQuad = {
   centroid: Point2D;
   area: number;
   isApproximateAxisAligned: boolean;
+  bubbleMask?: TextRegion["bubbleMask"];
   /** Original region index — bookkeeping only */
   originalIndex: number;
 };
@@ -249,6 +250,7 @@ export function buildInternalQuad(region: TextRegion, index: number): InternalQu
     centroid,
     area,
     isApproximateAxisAligned,
+    bubbleMask: region.bubbleMask,
     originalIndex: index,
   };
 }
@@ -351,6 +353,9 @@ export function canMergeRegion(
     fontSizeRatioTol = 1.5,
     aspectRatioTol = 2,
   } = opts;
+
+  // Unboxed text can merge with other unboxed text, never bridge two masks.
+  if (a.bubbleMask !== b.bubbleMask) return false;
 
   const charSize = Math.min(a.fontSize, b.fontSize);
 
