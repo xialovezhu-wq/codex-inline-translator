@@ -1,6 +1,8 @@
 const mockTranslatorManagerStart = jest.fn();
 let mockIsIframe = false;
 
+jest.mock("./codex/automatic", () => ({ startAutomaticTranslation: jest.fn() }));
+
 jest.mock("./config", () => ({
   OPT_HIGHLIGHT_WORDS_DISABLE: "-",
 }));
@@ -68,6 +70,7 @@ const { isInBlacklist } = require("./libs/blacklist");
 const { runSubtitle } = require("./subtitle/subtitle");
 const { injectInlineJs } = require("./libs/injector");
 const TranslatorManager = require("./libs/translatorManager").default;
+const { startAutomaticTranslation } = require("./codex/automatic");
 const { run } = require("./common");
 
 function setReadyState(value) {
@@ -215,6 +218,51 @@ describe("common iframe startup", () => {
     expect(TranslatorManager).toHaveBeenCalledTimes(1);
     expect(mockTranslatorManagerStart).toHaveBeenCalledTimes(1);
     expect(runSubtitle).toHaveBeenCalledTimes(1);
+  });
+
+  describe("top-level FAB settings with an extension runtime", () => {
+    const originalChrome = globalThis.chrome;
+    beforeEach(() => {
+      globalThis.chrome = { runtime: { id: "fixture" } };
+    });
+    afterEach(() => {
+      if (originalChrome === undefined) delete globalThis.chrome;
+      else globalThis.chrome = originalChrome;
+    });
+
+    test("starts automatic translation without loading the hidden FAB", async () => {
+      await run();
+
+      expect(getFabWithDefault).not.toHaveBeenCalled();
+      expect(TranslatorManager.mock.calls[0][0].fabConfig.isHide).toBe(true);
+      expect(startAutomaticTranslation).toHaveBeenCalledTimes(1);
+    });
+
+    test("keeps the normal FAB when the runtime disappears while loading favorites", async () => {
+      matchRule.mockResolvedValueOnce({ highlightWords: "active" });
+      getWordsWithDefault.mockImplementationOnce(async () => {
+        delete globalThis.chrome.runtime;
+        return {};
+      });
+      await run();
+
+      expect(getFabWithDefault).toHaveBeenCalledTimes(1);
+      expect(TranslatorManager.mock.calls[0][0].fabConfig.isHide).toBe(false);
+      expect(startAutomaticTranslation).not.toHaveBeenCalled();
+    });
+
+    test("rechecks the runtime if it appeared during a normal FAB read", async () => {
+      delete globalThis.chrome.runtime.id;
+      getFabWithDefault.mockImplementationOnce(async () => {
+        globalThis.chrome.runtime.id = "restored";
+        return { isHide: false };
+      });
+      await run();
+
+      expect(getFabWithDefault).toHaveBeenCalledTimes(1);
+      expect(TranslatorManager.mock.calls[0][0].fabConfig.isHide).toBe(true);
+      expect(startAutomaticTranslation).toHaveBeenCalledTimes(1);
+    });
   });
 
   test("inverts the FAB visibility when the top-level page matches its exception list", async () => {
