@@ -15,7 +15,7 @@ case "${1:-}" in
     check node --test --test-concurrency=2 bridge/*.test.mjs
     ;;
   manga)
-    check npm --prefix extensions/manga test -- --maxWorkers=2
+    check npm --prefix extensions/manga test -- --maxWorkers=3
     check extensions/manga/node_modules/.bin/tsx scripts/verify-fast-inpaint.ts
     check extensions/manga/node_modules/.bin/tsx scripts/verify-inpaint-latency.ts
     ;;
