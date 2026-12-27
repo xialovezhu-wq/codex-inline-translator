@@ -316,11 +316,22 @@ export function buildStageTimingCardData(
   translationDebug?: TranslationDebugInfo | null,
 ): StageTimingCardData {
   const displayStageTimings = toDisplayStageTimings(stageTimings);
-  const stageTotalMs = displayStageTimings.reduce((sum, timing) => sum + safeDuration(timing.durationMs), 0);
+  const parallel = hasParallelStage(displayStageTimings);
+  // Keep these measurements available in the tooltip, but give them no extra timeline width.
+  function timingNote(stage: string): string | undefined {
+    if (stage === 'first_preview') return '累计用时';
+    if (parallel && stage === 'mask_select') return '已计入并行处理';
+    return undefined;
+  }
+  const stageTotalMs = displayStageTimings.reduce(
+    (sum, timing) => timingNote(timing.stage) === undefined ? sum + safeDuration(timing.durationMs) : sum,
+    0,
+  );
   let stageOffsetPercent = 0;
   const stages = displayStageTimings.map((timing) => {
     const durationMs = safeDuration(timing.durationMs);
-    const widthPercent = stageTotalMs > 0 ? (durationMs / stageTotalMs) * 100 : 0;
+    const note = timingNote(timing.stage);
+    const widthPercent = note === undefined && stageTotalMs > 0 ? (durationMs / stageTotalMs) * 100 : 0;
     const offsetPercent = stageOffsetPercent;
     stageOffsetPercent += widthPercent;
     const fallbackText = getStageDetailText(timing, stageTimings, translationDebug);
@@ -332,7 +343,7 @@ export function buildStageTimingCardData(
       offsetPercent,
       widthPercent,
       percent: widthPercent,
-      percentText: formatPercent(widthPercent),
+      percentText: note ?? formatPercent(widthPercent),
       fallbackText,
       parallelLanes: timing.stage === 'parallel'
         ? buildParallelLanes(stageTimings, translationDebug, offsetPercent, widthPercent)
