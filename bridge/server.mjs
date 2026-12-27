@@ -60,7 +60,7 @@ async function executeTranslation(data,{signal,onPartial}={}){
   try{
     const translations=await queue(async(activeSignal)=>{
       requireAllowedPage(data.pageUrl);
-      const output=await translateWithCache({items,settings:chosen,context,format,signal:activeSignal,cache,translate:(...args)=>client.translate(...args),persist:next=>saveJson(join(RUNTIME,'translations.json'),Object.fromEntries(next)),onCacheHit:()=>{cacheHits++;},...(onPartial?{onPartial}:{})});
+      const output=await translateWithCache({items,settings:chosen,context,format,signal:activeSignal,cache,translate:(...args)=>client.translate(...args),skipUnchangedWrites:true,persist:next=>saveJson(join(RUNTIME,'translations.json'),Object.fromEntries(next)),onCacheHit:()=>{cacheHits++;},...(onPartial?{onPartial}:{})});
       completed++;lastError=null;return output;
     },signal,id);
     return {id,translations,model:chosen.model,effort:chosen.effort,serviceTier:chosen.serviceTier};
