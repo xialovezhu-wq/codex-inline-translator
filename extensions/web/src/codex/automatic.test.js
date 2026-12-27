@@ -47,7 +47,7 @@ describe('automatic master state', () => {
   test('suspends hidden tabs and refreshes state before reactivation', async () => {
     stop = startAutomaticTranslation({ manager });
     await settle();
-    expect(callCodex).toHaveBeenCalledWith('state', undefined, expect.any(AbortSignal));
+    expect(callCodex).toHaveBeenCalledWith('state', undefined, expect.any(AbortSignal), { enabledOnly: true });
     Object.defineProperty(document, 'visibilityState', { configurable: true, value: 'hidden' });
     document.dispatchEvent(new Event('visibilitychange'));
     expect(manager.setAutomaticEnabled).toHaveBeenLastCalledWith(false);

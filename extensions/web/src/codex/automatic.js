@@ -31,7 +31,7 @@ export function startAutomaticTranslation({ manager, setSubtitleEnabled = () => 
     // A hung local daemon must not keep automatic translation enabled indefinitely.
     const timeout = setTimeout(() => controller.abort(), 3000);
     try {
-      const state = await callCodex("state", undefined, controller.signal);
+      const state = await callCodex("state", undefined, controller.signal, { enabledOnly: true });
       if (version === epoch && !stopped) {
         delay = 1000;
         apply(state.enabled);

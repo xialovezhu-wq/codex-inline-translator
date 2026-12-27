@@ -48,6 +48,24 @@ describe('top-level page exclusion routing', () => {
     await handleCodexMessage({path:'state'},sender);
     expect(fetch.mock.calls[1][0]).toBe('http://127.0.0.1:1234/v1/state?pageUrl=https%3A%2F%2Fexample.org%2Fcurrent%3Fq%3D1%23section');
   });
+  test('automatic state keeps the legacy GET and sends the projection for the current tab', async () => {
+    const sender = {tab:{id:7},url:'https://iframe.example/'};
+    chrome.runtime.sendMessage = jest.fn((message, reply) => {
+      handleCodexMessage(message.args, sender).then(reply);
+    });
+    const poll = () => callCodex('state', undefined, undefined, {enabledOnly:true});
+    await expect(poll()).resolves.toMatchObject({enabled:false});
+    const [message] = chrome.runtime.sendMessage.mock.calls[0];
+    expect(message.args.path).toBe('state');
+    expect(message.args.body).toBeUndefined();
+    expect(fetch.mock.calls[0][1].method).toBe('GET');
+    const url = new URL(fetch.mock.calls[0][0]);
+    expect(url.searchParams.get('pageUrl')).toBe('https://example.org/current?q=1#section');
+    expect(url.searchParams.get('fields')).toBe('enabled');
+    chrome.tabs.get.mockResolvedValueOnce({id:7});
+    await poll();
+    expect(fetch.mock.calls[1][0]).toBe('http://127.0.0.1:1234/v1/state?fields=enabled');
+  });
   test('popup exclusions use the active tab and broadcast invalidation only', async () => {
     expect((await handleCodexMessage({path:'exclusions',body:{action:'add',scope:'page',url:'https://forged.example/'}})).ok).toBe(true);
     expect(JSON.parse(fetch.mock.calls[0][1].body)).toMatchObject({action:'add',scope:'page',url:'https://example.org/current?q=1#section'});

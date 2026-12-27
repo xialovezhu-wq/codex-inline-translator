@@ -31,7 +31,12 @@ let settings={...DEFAULTS,enabled:false,readingDirection:'auto',...readJson(join
 settings.enabled=settings.enabled===true;
 settings.excludedPages=(Array.isArray(settings.excludedPages)?settings.excludedPages:[]).flatMap(rule=>{try{return [normalizePageRule(rule.scope,rule.url)];}catch{return [];}});
 let revision=Date.now();
-const state=(pageUrl)=>({enabled:settings.enabled&&!isPageExcluded(settings.excludedPages,pageUrl),globalEnabled:settings.enabled,pageBlocked:isPageExcluded(settings.excludedPages,pageUrl),excludedPages:settings.excludedPages,settings,revision,concurrency:translationQueue.concurrency,imageConcurrency:imageJobs.concurrency,ocrConcurrency:OCR_CONCURRENCY,activeCount:translationQueue.activeIds.size,pending:translationQueue.pending.length});
+const state=(pageUrl,enabledOnly=false)=>{
+  const pageBlocked=isPageExcluded(settings.excludedPages,pageUrl);
+  const enabled=settings.enabled&&!pageBlocked;
+  if(enabledOnly)return {enabled};
+  return {enabled,globalEnabled:settings.enabled,pageBlocked,excludedPages:settings.excludedPages,settings,revision,concurrency:translationQueue.concurrency,imageConcurrency:imageJobs.concurrency,ocrConcurrency:OCR_CONCURRENCY,activeCount:translationQueue.activeIds.size,pending:translationQueue.pending.length};
+};
 const client=providedClient||new CodexClient({cwd:join(RUNTIME,'empty')});
 const cache=new Map(Object.entries(readJson(join(RUNTIME,'translations.json'),{})));
 const translationQueue=new TranslationQueue(CONCURRENCY);
@@ -89,7 +94,7 @@ const server=http.createServer(async(req,res)=>{
       const data=await body(req,20000),page=String(data.page||'').slice(0,1000),kind=String(data.kind||'').slice(0,30);
       diagnostics.set(page,{...diagnostics.get(page),[kind]:{...data,at:Date.now()}});while(diagnostics.size>12)diagnostics.delete(diagnostics.keys().next().value);json(res,200,{received:true});return;
     }
-    if(req.method==='GET'&&url.pathname==='/v1/state'){json(res,200,state(url.searchParams.get('pageUrl')));return;}
+    if(req.method==='GET'&&url.pathname==='/v1/state'){json(res,200,state(url.searchParams.get('pageUrl'),url.searchParams.get('fields')==='enabled'));return;}
     if(req.method==='POST'&&url.pathname==='/v1/exclusions'){
       const input=await body(req);
       const next={...settings,excludedPages:updatePageRules(settings.excludedPages,input)};

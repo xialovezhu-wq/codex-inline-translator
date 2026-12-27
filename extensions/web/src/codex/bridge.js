@@ -17,7 +17,7 @@ export async function localRequest(path, body, signal) {
   const response=await fetch(connection.origin+'/v1/'+path,{method:body===undefined?'GET':'POST',headers:{'Content-Type':'application/json',Authorization:'Bearer '+connection.token},...(body===undefined?{}:{body:JSON.stringify(body)}),signal}).catch(error=>{if(!signal?.aborted)connectionPromise=null;throw error;});
   const data=await response.json();if(!response.ok)throw new Error(data.error||'本地翻译失败');return data;
 }
-export async function handleCodexMessage({path,body}, sender = {}) {
+export async function handleCodexMessage({path,body,enabledOnly}, sender = {}) {
   try {
     if(path==='open-settings'){const c=await nativeConnect();await chrome.tabs.create({url:c.dashboardUrl});return {ok:true,data:{opened:true}};}
     if(!['translate','state','enabled','status','models','settings','cancel','transcribe','exclusions'].includes(path))throw new Error('本地操作不受支持');
@@ -32,7 +32,10 @@ export async function handleCodexMessage({path,body}, sender = {}) {
       if (!/^https?:\/\//i.test(pageUrl)) throw new Error('请在普通网页中设置排除。');
       body = {...body, url:pageUrl};
     }
-    const requestPath = path === 'state' && pageUrl ? 'state?pageUrl=' + encodeURIComponent(pageUrl) : path;
+    let requestPath = path === 'state' && pageUrl ? 'state?pageUrl=' + encodeURIComponent(pageUrl) : path;
+    if (path === 'state' && body === undefined && enabledOnly === true) {
+      requestPath += (pageUrl ? '&' : '?') + 'fields=enabled';
+    }
     const controller = new AbortController();
     if (body?.id) controllers.set(body.id, controller);
     try {
@@ -49,7 +52,7 @@ export async function handleCodexMessage({path,body}, sender = {}) {
     } finally { if (body?.id) controllers.delete(body.id); }
   }catch(error){return {ok:false,error:error.message};}
 }
-export function callCodex(path, body, signal) {
+export function callCodex(path, body, signal, { enabledOnly } = {}) {
   const runtime = getExtensionRuntime();
   const id=body?.id||crypto.randomUUID();const payload=body===undefined?undefined:{...body,id};
   return new Promise((resolve,reject)=>{
@@ -68,7 +71,10 @@ export function callCodex(path, body, signal) {
     };
     signal?.addEventListener('abort',abort,{once:true});
     try {
-      runtime.sendMessage({action:'CODEX_LOCAL',type:'mt:codex-bridge',args:{path,body:payload},path,body:payload},response=>{
+      // Keep state a GET so an older background or bridge can return full state.
+      const args = {path, body:payload};
+      if (enabledOnly) args.enabledOnly = true;
+      runtime.sendMessage({action:'CODEX_LOCAL',type:'mt:codex-bridge',args,path,body:payload},response=>{
         try {
           const error=runtime.lastError;
           if(error||!response?.ok)finish(reject,new Error(error?.message||response?.error||'本地连接失败，请重新加载页面'));
