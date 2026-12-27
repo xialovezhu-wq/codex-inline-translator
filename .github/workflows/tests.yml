@@ -1,0 +1,57 @@
+name: Integrated offline verification
+
+on:
+  push:
+    branches: [audit/checks01]
+
+permissions:
+  contents: read
+
+concurrency:
+  group: unit-tests-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  test:
+    name: Test ${{ matrix.suite }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - suite: bridge
+            directory: .
+            cache: npm
+            lock: package-lock.json
+          - suite: manga
+            directory: extensions/manga
+            cache: npm
+            lock: package-lock.json
+          - suite: web
+            directory: extensions/web
+            cache: pnpm
+            lock: pnpm-lock.yaml
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          persist-credentials: false
+      - if: matrix.suite == 'web'
+        uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115 # v6
+        with:
+          version: 9.14.4
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7
+        with:
+          node-version: 24
+          cache: ${{ matrix.cache }}
+          cache-dependency-path: ${{ matrix.directory }}/${{ matrix.lock }}
+      - if: matrix.cache == 'npm'
+        working-directory: ${{ matrix.directory }}
+        env:
+          # Keep native canvas, but do not fetch optional CUDA binaries on CPU runners.
+          ONNXRUNTIME_NODE_INSTALL: skip
+        run: npm ci --no-audit --no-fund
+      - if: matrix.cache == 'pnpm'
+        working-directory: ${{ matrix.directory }}
+        run: pnpm install --frozen-lockfile --ignore-scripts
+      - run: bash scripts/ci-tests.sh "${{ matrix.suite }}"
