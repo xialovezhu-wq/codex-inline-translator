@@ -40,8 +40,11 @@ function notifyFavoriteWordChange(word, isFavorite) {
   );
 }
 
-export async function isFavoriteWord(word) {
-  const words = await getWordsWithDefault();
+export async function isFavoriteWord(
+  word,
+  wordsPromise = getWordsWithDefault()
+) {
+  const words = await wordsPromise;
   return Boolean(words[word]);
 }
 
@@ -69,34 +72,50 @@ export async function toggleFavoriteWord(word, data = {}) {
   return true;
 }
 
-export function createFavoriteButton({ word, data, i18n = () => "" }) {
+export function createFavoriteButton({
+  word,
+  data,
+  i18n = () => "",
+  initialFavorite = isFavoriteWord(word),
+}) {
   const button = document.createElement("button");
   button.type = "button";
   button.className = "kiss-favorite-word-button";
   button.style.cssText = `background: none; border: none; color: inherit; cursor: pointer; font-size: 18px; line-height: 1; padding: 2px 4px;`;
 
   const label = i18n("collect") || "Favorite";
+  let needsRetry = false;
   const render = (isFavorite) => {
-    button.textContent = String.fromCodePoint(isFavorite ? 0x2665 : 0x2661);
-    button.setAttribute("aria-pressed", String(isFavorite));
-    button.setAttribute("aria-label", label);
-    button.title = label;
+    needsRetry = isFavorite === null;
+    const action = needsRetry
+      ? i18n("favorite_word_retry") || "Favorite status unknown. Retry"
+      : label;
+    if (needsRetry) {
+      button.textContent = "↻";
+      button.removeAttribute("aria-pressed");
+    } else {
+      button.textContent = String.fromCodePoint(isFavorite ? 0x2665 : 0x2661);
+      button.setAttribute("aria-pressed", String(isFavorite));
+    }
+    button.setAttribute("aria-label", action);
+    button.title = action;
   };
 
-  let hasUserToggled = false;
-  const refresh = async () => {
-    const isFavorite = await isFavoriteWord(word);
-    if (!hasUserToggled) render(isFavorite);
+  let hasUserAction = false;
+  const renderInitial = (state) => {
+    if (!hasUserAction) render(state);
   };
-  refresh();
+  initialFavorite.then(renderInitial, () => renderInitial(null));
 
   button.addEventListener("click", async (event) => {
     event.preventDefault();
     event.stopPropagation();
-    hasUserToggled = true;
+    hasUserAction = true;
     button.disabled = true;
     try {
-      render(await toggleFavoriteWord(word, data));
+      // A failed read cannot tell us whether a toggle would remove a saved word.
+      if (needsRetry) render(await isFavoriteWord(word).catch(() => null));
+      else render(await toggleFavoriteWord(word, data));
     } finally {
       button.disabled = false;
     }
