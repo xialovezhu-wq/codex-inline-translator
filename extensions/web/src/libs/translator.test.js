@@ -863,6 +863,56 @@ describe("Translator rule styles", () => {
     expect(requestedTexts).toContain("Nested paragraph");
   });
 
+  test("coalesces adjacent inline edits per idle batch and observes the latest text", async () => {
+    document.body.innerHTML =
+      '<main id="root"><p>Start <em>one</em> <em>two</em></p></main>';
+    const translator = createTranslator({ transOpen: "false" });
+    await flushAsync();
+    const paragraph = document.querySelector("p");
+    const [a, b] = paragraph.querySelectorAll("em");
+    const query = jest.spyOn(paragraph, "querySelectorAll");
+    const scans = () =>
+      query.mock.calls.filter(
+        ([selector]) => selector === `.${Translator.KISS_CLASS.warpper}`
+      ).length;
+
+    a.firstChild.nodeValue = "first";
+    b.firstChild.nodeValue = "second";
+    await Promise.resolve(); // Let MutationObserver enqueue the idle callback.
+    await flushAsync();
+    expect(scans()).toBe(1);
+
+    b.firstChild.nodeValue = "latest";
+    await Promise.resolve();
+    await flushAsync();
+    expect(scans()).toBe(2);
+    query.mockRestore();
+
+    translator.enable();
+    await flushAsync();
+    expect(apiTranslate).toHaveBeenCalledTimes(1);
+    expect(apiTranslate.mock.calls[0][0].text).toMatch(/first.*latest/);
+  });
+
+  test("rescans a restored paragraph when another edit exposes nested backup text", async () => {
+    const wrap = (content) =>
+      `<kiss-translator class="kiss-translator-wrapper notranslate"><font class="kiss-translator-inner">translated</font><template class="kiss-translator-backup">${content}</template></kiss-translator>`;
+    const original = `<span style="display:block">Original ${wrap("Nested original")}</span>`;
+    document.body.innerHTML = `<main id="root"><p>${wrap(original)} tail <em>a</em> <em>b</em></p></main>`;
+    createTranslator({ transOpen: "false", transOnly: "true" });
+    await flushAsync();
+
+    const [a, b] = document.querySelectorAll("em");
+    a.firstChild.nodeValue = "first";
+    b.firstChild.nodeValue = "second";
+    await Promise.resolve();
+    await flushAsync();
+    expect(document.querySelector("p").textContent).toBe(
+      "Original Nested original tail first second"
+    );
+    expect(apiTranslate).not.toHaveBeenCalled();
+  });
+
   test("adopts restored translation wrappers without retranslating", async () => {
     document.body.innerHTML = `
       <main id="root">

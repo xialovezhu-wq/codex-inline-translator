@@ -2219,7 +2219,13 @@ export class Translator {
     if (!this.#isQueueProcessing) {
       this.#isQueueProcessing = true;
       scheduleIdle(() => {
-        this.#rescanQueue.forEach((t) => this.#rescanContainer(t));
+        let lastReadOnlyContainer;
+        for (const target of this.#rescanQueue) {
+          lastReadOnlyContainer = this.#rescanContainer(
+            target,
+            lastReadOnlyContainer
+          );
+        }
         this.#rescanQueue.clear();
         this.#isQueueProcessing = false;
       }, 100);
@@ -2227,16 +2233,25 @@ export class Translator {
   }
 
   // 处理“脏容器”
-  #rescanContainer(changedNode) {
+  #rescanContainer(changedNode, lastReadOnlyContainer) {
     // DOM 发生变化，按住翻译的区域单元缓存不再可靠，全部失效
     this.#holdUnitsCache = new WeakMap();
 
     const container = this.#findChangeContainer(changedNode);
-    if (!container) return;
+    if (!container || container === lastReadOnlyContainer) return container;
 
     this.#processedNodes.delete(container); // 删除处理状态，允许重新翻译
-    this.#cleanupAllTranslations(container);
+    const restored = this.#cleanupAllTranslations(container);
     this.#scanNode(container);
+
+    // 恢复备份可能露出内层译文。高亮和立即翻译也会在扫描期间改写 DOM。
+    if (
+      !restored &&
+      !this.#transAllnow &&
+      this.#rule.highlightWords !== OPT_HIGHLIGHT_WORDS_BEFORETRANS
+    ) {
+      return container;
+    }
   }
 
   // 重新观察
@@ -4027,9 +4042,11 @@ overflow-wrap: anywhere !important;`;
 
   // 清理节点下面所有译文dom
   #cleanupAllTranslations(root) {
-    this.#cleanupTranslationElements(
-      root.querySelectorAll(`.${Translator.KISS_CLASS.warpper}`)
+    const wrappers = root.querySelectorAll(
+      `.${Translator.KISS_CLASS.warpper}`
     );
+    this.#cleanupTranslationElements(wrappers);
+    return wrappers.length > 0;
   }
 
   // 清理子节点译文dom
