@@ -1,15 +1,18 @@
 import {createHash} from 'node:crypto';
 
 const cacheCommits=new WeakMap();
+const MAX_CACHE_ENTRIES=8000;
 
-async function commitCache(cache,updates,persist,active){
+async function commitCache(cache,updates,persist,active,skipUnchangedWrites){
   const previous=cacheCommits.get(cache)||Promise.resolve();
   const commit=previous.catch(()=>{}).then(async()=>{
     active();
+    // Only opt in when the published map mirrors this writer's durable contents.
+    if(skipUnchangedWrites&&cache.size<=MAX_CACHE_ENTRIES&&[...updates].every(([key,text])=>cache.get(key)===text))return;
     // Build from the latest published cache only after earlier commits finish.
     const candidate=new Map(cache);
     for(const [key,text] of updates)candidate.set(key,text);
-    while(candidate.size>8000)candidate.delete(candidate.keys().next().value);
+    while(candidate.size>MAX_CACHE_ENTRIES)candidate.delete(candidate.keys().next().value);
     await persist(candidate);
     // Once persistence succeeds, publish synchronously so disk and memory agree.
     cache.clear();
@@ -21,7 +24,7 @@ async function commitCache(cache,updates,persist,active){
 }
 
 /** Partial output is observable, but never committed to the persistent text cache. */
-export async function translateWithCache({items,settings,context,format,signal,cache,translate,persist,onPartial,onCacheHit}){
+export async function translateWithCache({items,settings,context,format,signal,cache,translate,persist,onPartial,onCacheHit,skipUnchangedWrites=false}){
   const result=new Map(),missing=[],keys=new Map(),emitted=new Map();
   const {enabled,...cacheSettings}=settings;
   const active=()=>{if(signal?.aborted)throw new Error('翻译已取消');};
@@ -51,7 +54,7 @@ export async function translateWithCache({items,settings,context,format,signal,c
     for(const [id,text] of validated){result.set(id,text);emit({id,text});}
     active();
     const updates=new Map([...validated].map(([id,text])=>[keys.get(id),text]));
-    await commitCache(cache,updates,persist,active);
+    await commitCache(cache,updates,persist,active,skipUnchangedWrites);
   }
   active();
   return items.map(item=>({id:item.id,text:result.get(item.id)}));
