@@ -224,6 +224,24 @@ test('rate limiting respects a minimum wait and explicit Retry-After across rest
   }finally{h.close();}
 });
 
+test('a waiting retry needs only its recovery check and excluded pages consume no clock tick',async()=>{
+  const excluded=input('excluded'),waiting=input('waiting'),checks=[];let blocked=false;
+  const h=setup({pageAllowed:url=>{checks.push(url);return !blocked||url!==excluded.pageUrl;}});try{
+    await h.queue.enqueue({items:[excluded,waiting]},true);
+    const claim=async()=>(await h.queue.claim({workerId:'retry'},true)).job;
+    const first=await claim();await h.queue.fail({...first,error:'ECONNRESET',retryAfterMs:95000},true);
+    const second=await claim();
+    const {job:retry}=await h.queue.fail({...second,error:'ECONNRESET',retryAfterMs:90000},true);
+    checks.length=0;
+    assert.equal(await claim(),null);
+    assert.deepEqual(checks,[excluded.pageUrl,waiting.pageUrl]);
+    blocked=true;assert.equal(await claim(),null);
+    let time=retry.retryAt-1;h.queue.now=()=>time++;
+    assert.equal(await claim(),null);
+    assert.equal((await claim()).pageUrl,waiting.pageUrl);
+  }finally{h.close();}
+});
+
 test('OFF and missing T9 pause recovery without consuming failures or abandoning queued retry time',async()=>{
   const h=setup();try{
     await h.queue.enqueue({items:[input('paused')]},true);

@@ -64,11 +64,12 @@ export class ImageJobs {
   }
   // Called only from mutate-owned operations, including read APIs that recover leases.
   recoverJobs(enabled,available){
-    let changed=false;
+    let changed=false,hasExcluded=false;
     for(const job of this.jobs.values()){
       if(job.state==='completed')continue;
       if(job.state==='running'&&job.leaseUntil<this.now()){this.release(job,'后台连接恢复后继续');changed=true;}
       if(!this.pageAllowed(job.pageUrl)){
+        hasExcluded=true;
         if(['queued','running'].includes(job.state)&&job.stage!=='此网页已设为不翻译'){this.release(job,'此网页已设为不翻译');changed=true;}
         continue;
       }
@@ -92,6 +93,7 @@ export class ImageJobs {
       }
     }
     if(changed)this.save();
+    return hasExcluded;
   }
   recover(enabled=false){return this.mutate(async()=>{const available=await this.available();this.recoverJobs(enabled,available);return {enabled,available};});}
   projection(all=[...this.jobs.values()]){
@@ -166,11 +168,15 @@ export class ImageJobs {
     return {linked:true,job:this.view(job)};
   });}
   claim({workerId},enabled){return this.mutate(async()=>{
-    const available=await this.available();this.recoverJobs(enabled,available);
+    const available=await this.available(),hasExcluded=this.recoverJobs(enabled,available);
     if(!enabled||!available)return {enabled,available,job:null};
     if(typeof workerId!=='string'||!workerId||workerId.length>160)throw new Error('后台工作进程编号无效。');
     if([...this.jobs.values()].filter(j=>j.state==='running').length>=this.concurrency)return {enabled,available,job:null};
-    const job=[...this.jobs.values()].filter(j=>j.state==='queued'&&this.pageAllowed(j.pageUrl)&&j.retryAt<=this.now()).sort((a,b)=>a.createdAt-b.createdAt)[0];
+    // Keep excluded pages from consuming a clock read before the next queued job.
+    const eligible=hasExcluded
+      ? j=>this.pageAllowed(j.pageUrl)&&j.retryAt<=this.now()
+      : j=>j.retryAt<=this.now()&&this.pageAllowed(j.pageUrl);
+    const job=[...this.jobs.values()].filter(j=>j.state==='queued'&&eligible(j)).sort((a,b)=>a.createdAt-b.createdAt)[0];
     if(!job)return {enabled,available,job:null};
     Object.assign(job,{state:'running',stage:'后台获取图片',error:'',errorCode:'',workerId,leaseId:randomUUID(),leaseUntil:this.now()+this.leaseMs,updatedAt:this.now(),attempts:job.attempts+1,...(job.recovery?{recovery:{...job.recovery,status:'running',nextRetryAt:0}}:{})});
     this.save();return {enabled,available,job:{...job}};
