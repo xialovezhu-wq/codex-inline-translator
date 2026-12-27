@@ -135,6 +135,17 @@ test('a failed terminal event or invalid final mapping rejects despite valid pre
   }
 });
 
+test('a full preview cannot replace an incomplete final message',async()=>{
+  const client=fakeClient(),seen=[];
+  const task=client.translate(source(),DEFAULTS,{onPartial:item=>seen.push(item)});
+  const rejected=assert.rejects(task,/未替换原文/);
+  await tick();const thread=client.started[0].threadId;
+  delta(client,thread,json());
+  assert.deepEqual(seen.map(item=>item.id),['image-a','image-b']);
+  completed(client,thread,{text:JSON.stringify({translations:[{id:'0',text:'定稿'}]})});
+  await rejected;
+});
+
 test('validated final text backfills only entries not previewed and ignores later deltas',async()=>{
   const client=fakeClient(),seen=[];
   const task=client.translate(source(),DEFAULTS,{onPartial:value=>seen.push(value)});
