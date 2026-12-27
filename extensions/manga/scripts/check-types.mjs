@@ -10,6 +10,7 @@ const projects = [
   ...packages.map(manifest => resolve(root, dirname(manifest), 'tsconfig.json')),
   resolve(root, 'tsconfig.tests.json'),
   resolve(root, 'tsconfig.benchmark.json'),
+  resolve(root, 'tsconfig.tools.json'),
 ];
 
 // Use the same synthetic input as Vitest, without creating or reading a local install identity.

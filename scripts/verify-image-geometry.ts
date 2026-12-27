@@ -7,7 +7,7 @@ import {dirname,resolve,join} from 'node:path';import {fileURLToPath} from 'node
 const root=resolve(dirname(fileURLToPath(import.meta.url)),'..');
 const canvas=createCanvas(1200,1800),ctx=canvas.getContext('2d');ctx.fillStyle='rgb(230,240,250)';ctx.fillRect(0,0,1200,1800);
 const mask=createCanvas(1200,1800),mc=mask.getContext('2d');mc.fillStyle='white';
-for(const r of [[498,500,28,24],[1110,1620,35,25]]){ctx.fillStyle='black';ctx.fillRect(...r);mc.fillRect(...r);}
+for(const r of [[498,500,28,24],[1110,1620,35,25]] satisfies Parameters<typeof ctx.fillRect>[]){ctx.fillStyle='black';ctx.fillRect(...r);mc.fillRect(...r);}
 let tileCalls=0;
 const fake:any={readModel:async()=>({input:[512,512],normalize:'minus_one_to_one',outputNormalize:'minus_one_to_one',maskInputName:'mask'}),getSession:async()=>({sessionId:'mask-geometry-test',provider:'wasm',inputNames:['image','mask']}),run:async()=>{tileCalls++;return {outputs:{image:{type:'float32',dims:[1,3,512,512],data:new Float32Array(3*512*512).fill(1)}}};}};
 const result=await runInpaint(canvas,mask,platform,fake);const pixels=result.canvas.getContext('2d')!;
