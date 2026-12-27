@@ -146,6 +146,35 @@ test('a full preview cannot replace an incomplete final message',async()=>{
   await rejected;
 });
 
+test('an explicit final item with unusable text cannot fall back to valid deltas',async()=>{
+  for(const item of [{text:''},{text:'  '},{text:null},{}]){
+    const client=fakeClient();
+    const task=client.translate(source(),DEFAULTS);
+    const rejected=assert.rejects(task,/未替换原文/);
+    await tick();const thread=client.started[0].threadId;
+    delta(client,thread,json());
+    client.receive({method:'item/completed',params:{threadId:thread,item:{id:'answer',type:'agentMessage',phase:'final_answer',...item}}});
+    completed(client,thread);
+    await rejected;
+  }
+});
+
+test('a commentary item cannot replace the answer of a delta-only turn',async()=>{
+  for(const phaseAt of ['start','delta','end']){
+    const client=fakeClient();
+    const task=client.translate(source(),DEFAULTS);
+    await tick();const thread=client.started[0].threadId;
+    const comment={id:'comment',type:'agentMessage'};
+    if(phaseAt==='start')client.receive({method:'item/started',params:{threadId:thread,item:{...comment,phase:'commentary'}}});
+    delta(client,thread,json('说明','说明'),comment.id,phaseAt==='delta'?{phase:'commentary'}:{});
+    const item={...comment,text:json('说明','说明'),...(phaseAt==='end'?{phase:'commentary'}:{})};
+    client.receive({method:'item/completed',params:{threadId:thread,item}});
+    delta(client,thread,json());
+    completed(client,thread);
+    assert.deepEqual(await task,[{id:'image-a',text:'第一句'},{id:'image-b',text:'第二句'}]);
+  }
+});
+
 test('validated final text backfills only entries not previewed and ignores later deltas',async()=>{
   const client=fakeClient(),seen=[];
   const task=client.translate(source(),DEFAULTS,{onPartial:value=>seen.push(value)});

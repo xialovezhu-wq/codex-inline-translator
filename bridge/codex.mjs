@@ -88,23 +88,31 @@ export class CodexClient {
     if(p.turnId&&t.turnId&&p.turnId!==t.turnId)return;
     if(message.method==='item/started'&&p.item?.type==='agentMessage')t.messagePhases.set(p.item.id,p.item.phase);
     if(message.method==='item/agentMessage/delta'&&typeof p.delta==='string'){
-      t.delta+=p.delta;
-      const phase=p.phase??t.messagePhases.get(p.itemId);
-      if(t.emitPartial&&(!phase||phase==='final_answer')){
-        const key=p.itemId||'message';
+      const key=p.itemId||'message';
+      if(p.phase)t.messagePhases.set(p.itemId,p.phase);
+      const phase=t.messagePhases.get(p.itemId);
+      if(phase&&phase!=='final_answer'){t.deltas.delete(key);return;}
+      t.deltas.set(key,(t.deltas.get(key)??'')+p.delta);
+      if(t.emitPartial){
         let parser=t.partialParsers.get(key);
         if(!parser){parser=new TranslationStreamParser(t.items,t.emitPartial);t.partialParsers.set(key,parser);}
         parser.push(p.delta);
       }
     }
-    if(message.method==='item/completed' && p.item?.type==='agentMessage')t.text=p.item.text||t.text;
+    if(message.method==='item/completed' && p.item?.type==='agentMessage'){
+      const phase=p.item.phase??t.messagePhases.get(p.item.id);
+      // An item's phase may first be known on completion.
+      if(phase&&phase!=='final_answer')t.deltas.delete(p.item.id||'message');
+      else t.finalText=typeof p.item.text==='string'?p.item.text:'';
+    }
     if(message.method==='item/started' && ['commandExecution','fileChange','mcpToolCall','webSearch','dynamicToolCall','collabAgentToolCall'].includes(p.item?.type)){
       t.reject(new Error('翻译任务意外请求操作工具，已中止。'));this.interrupt(p.threadId,t.turnId);return;
     }
     if(message.method==='turn/completed'){
       const turn=p.turn||{};
       if(turn.status!=='completed')t.reject(new Error(turn.error?.message||`翻译${turn.status==='interrupted'?'已取消':'失败'}`));
-      else t.resolve(t.text||t.delta);
+      else if(t.finalText!==null&&!t.finalText.trim())t.reject(new Error('完整译文为空，未替换原文。'));
+      else t.resolve(t.finalText??[...t.deltas.values()].join(''));
     }
   }
   async status(){
@@ -158,7 +166,7 @@ export class CodexClient {
         for(const parser of active.partialParsers.values())parser.stop();
         handler(value);
       };
-      active={resolve:value=>settle(resolve,value),reject:error=>settle(reject,error),text:'',delta:'',turnId:null,settled:false,items,emitPartial,partialParsers:new Map(),messagePhases:new Map()};
+      active={resolve:value=>settle(resolve,value),reject:error=>settle(reject,error),finalText:null,deltas:new Map(),turnId:null,settled:false,items,emitPartial,partialParsers:new Map(),messagePhases:new Map()};
       this.turns.set(threadId,active);
     });
     // Register a handler immediately so cancellation during turn/start cannot cause an unhandled rejection.
