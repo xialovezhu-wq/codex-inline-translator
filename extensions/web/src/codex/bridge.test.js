@@ -58,3 +58,98 @@ describe('top-level page exclusion routing', () => {
     expect(chrome.tabs.sendMessage).toHaveBeenCalledWith(7,{action:'CODEX_STATE_REFRESH'});
   });
 });
+
+describe('paragraph batching', () => {
+  const {translateParagraph} = require('./bridge');
+  let calls, onSend;
+
+  beforeEach(() => {
+    jest.useFakeTimers();
+    calls = [];
+    let id = 0;
+    global.crypto.randomUUID = () => String(++id);
+    onSend = respond;
+    global.chrome = {runtime: {sendMessage({args}, reply) {
+      const call = {...args, reply};
+      calls.push(call);
+      onSend(call);
+    }}};
+  });
+  afterEach(() => jest.useRealTimers());
+
+  function respond({body, reply}) {
+    const translations = body.items.map(({id, text}) => ({id, text: 'T' + text})).reverse();
+    reply({ok: true, data: {translations}});
+  }
+
+  test('accepts exactly 28000 UTF-16 code units and splits larger groups without changing format or order', async () => {
+    const texts = Array(16).fill('😀'.repeat(875));
+    const pending = texts.map(text => translateParagraph({text}));
+    jest.advanceTimersByTime(279);
+    expect(calls).toHaveLength(0);
+    jest.advanceTimersByTime(1);
+    expect(calls[0].body.items).toHaveLength(16);
+    await Promise.all(pending);
+
+    const longer = texts.map((text, i) => String.fromCharCode(65 + i) + text);
+    const results = longer.map((text, i) => translateParagraph({text, textFormat: i === 15 ? 'html' : 'text'}));
+    jest.advanceTimersByTime(280);
+    expect(calls).toHaveLength(2);
+    const rows = await Promise.all(results);
+    expect(calls[1].body.items).toHaveLength(15);
+    expect(calls[1].body.format).toBe('html');
+    expect(calls[2].body.id).not.toBe(calls[1].body.id);
+    expect(calls[2].body).toMatchObject({items: [{id: '0', text: longer[15]}], format: 'html'});
+    expect(rows.map(row => row.trText)).toEqual(longer.map(text => 'T' + text));
+  });
+
+  test.each([0, 1, 2])('isolates one oversized paragraph at index %i and preserves bridge errors', async index => {
+    onSend = call => {
+      if (call.body.items.some(item => item.text.length > 28000)) {
+        call.reply({ok: false, error: 'bridge rejected this paragraph'});
+      } else respond(call);
+    };
+    const texts = ['a', 'b', 'c'];
+    texts[index] = 'x'.repeat(28001);
+    const results = texts.map(text => translateParagraph({text}));
+    jest.advanceTimersByTime(280);
+    const settled = await Promise.allSettled(results);
+    expect(settled[index].reason.message).toBe('bridge rejected this paragraph');
+    expect(settled.filter(row => row.status === 'fulfilled').map(row => row.value.trText))
+      .toEqual(texts.filter((_, i) => i !== index).map(text => 'T' + text));
+  });
+
+  test('a cancellation before the flush does not pull the next group forward', async () => {
+    const controller = new AbortController();
+    const requests = Array.from({length: 18}, (_, i) =>
+      translateParagraph({text: String(i), signal: i === 7 ? controller.signal : undefined}));
+    const results = Promise.allSettled(requests);
+    controller.abort();
+    jest.advanceTimersByTime(280);
+    expect(calls[0].body.items).toHaveLength(15);
+    const settled = await results;
+    expect(calls[1].body.items.map(item => item.text)).toEqual(['16', '17']);
+    expect(settled[7].reason.name).toBe('AbortError');
+  });
+
+  test('skips cancelled queued paragraphs and cancels only a fully aborted in-flight batch', async () => {
+    onSend = call => {
+      if (call.path === 'translate' && calls.length > 1) respond(call);
+    };
+    const controls = Array.from({length: 4}, () => new AbortController());
+    const requests = ['a'.repeat(14000), 'b'.repeat(14000), 'c', 'd'].map((text, i) =>
+      translateParagraph({text, signal: controls[i].signal}));
+    const results = Promise.allSettled(requests);
+    jest.advanceTimersByTime(280);
+    controls[2].abort();
+    controls[0].abort();
+    expect(calls).toHaveLength(1);
+    controls[1].abort();
+    expect(calls[1]).toMatchObject({path: 'cancel', body: {id: calls[0].body.id}});
+    const settled = await results;
+    expect(calls).toHaveLength(3);
+    expect(calls[2].body.items).toEqual([{id: '0', text: 'd'}]);
+    expect(settled.slice(0, 3).map(row => row.reason.name)).toEqual(Array(3).fill('AbortError'));
+    expect(settled[3].value.trText).toBe('Td');
+  });
+});
