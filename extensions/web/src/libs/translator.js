@@ -2242,10 +2242,11 @@ export class Translator {
 
     this.#processedNodes.delete(container); // 删除处理状态，允许重新翻译
     const restored = this.#cleanupAllTranslations(container);
-    this.#scanNode(container);
+    const rootOnly = this.#scanNode(container);
 
     // 恢复备份可能露出内层译文。高亮和立即翻译也会在扫描期间改写 DOM。
     if (
+      rootOnly &&
       !restored &&
       !this.#transAllnow &&
       this.#rule.highlightWords !== OPT_HIGHLIGHT_WORDS_BEFORETRANS
@@ -2342,14 +2343,17 @@ export class Translator {
       this.#startObserveNode(rootNode);
     }
 
-    rootNode.querySelectorAll(this.#rule.selector).forEach((node) => {
+    const descendants = rootNode.querySelectorAll(this.#rule.selector);
+    descendants.forEach((node) => {
       if (!node.closest?.(this.#ignoreSelector)) {
         this.#startObserveNode(node);
       }
     });
+    return descendants.length === 0;
   }
 
-  // 寻找需要被监控的文本节点
+  // 仅扫描根节点时返回 true。新子节点在可见性回调前不会被重新观察，
+  // 此时略过父节点的重扫会改变二者的观察顺序和翻译分批。
   #scanNode(rootNode) {
     if (
       !Translator.isElementOrFragment(rootNode) ||
@@ -2360,8 +2364,7 @@ export class Translator {
     }
 
     if (this.#rule.autoScan === "false") {
-      this.#queryNode(rootNode);
-      return;
+      return this.#queryNode(rootNode);
     }
 
     const hasText = Translator.hasTextNode(rootNode);
@@ -2389,6 +2392,7 @@ export class Translator {
         }
       }
     }
+    return !hasBlock;
   }
 
   // 处理一个待翻译的节点

@@ -863,6 +863,63 @@ describe("Translator rule styles", () => {
     expect(requestedTexts).toContain("Nested paragraph");
   });
 
+  test.each(["true", "false"])(
+    "preserves request order for a new child of a visible parent (autoScan=%s)",
+    async (autoScan) => {
+      const pending = new Set();
+      let notify;
+      global.IntersectionObserver = class {
+        constructor(callback) {
+          notify = () => {
+            const entries = Array.from(pending, (target) => ({
+              target,
+              isIntersecting: true,
+            }));
+            pending.clear();
+            callback(entries);
+          };
+        }
+        observe(node) {
+          pending.add(node);
+        }
+        unobserve(node) {
+          pending.delete(node);
+        }
+        disconnect() {
+          pending.clear();
+        }
+      };
+
+      document.body.innerHTML =
+        '<main id="root"><div>Parent <em>a</em><em>b</em></div></main>';
+      const translator = createTranslator({
+        autoScan,
+        selector: "div, p",
+        transOpen: "false",
+        hasRichText: "false",
+      });
+      notify();
+      await flushAsync();
+      translator.enable();
+
+      const parent = document.querySelector("#root > div");
+      const [first, second] = parent.querySelectorAll("em");
+      first.firstChild.nodeValue = "one";
+      second.firstChild.nodeValue = "two";
+      parent.insertAdjacentHTML("beforeend", "<p>New child</p>");
+      await Promise.resolve();
+      await flushAsync();
+
+      // Deliver intersections only after the entire mutation batch was scanned.
+      notify();
+      await flushAsync();
+      expect(apiTranslate.mock.calls.map(([args]) => args.text)).toEqual([
+        "New child",
+        "Parent onetwo",
+      ]);
+    }
+  );
+
   test("coalesces adjacent inline edits per idle batch and observes the latest text", async () => {
     document.body.innerHTML =
       '<main id="root"><p>Start <em>one</em> <em>two</em></p></main>';
