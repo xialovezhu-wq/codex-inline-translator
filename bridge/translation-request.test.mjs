@@ -139,3 +139,19 @@ test('a slow commit does not block a different cache instance',async()=>{
   assert.equal(first.cache.size,0);assert.equal(second.cache.size,1);
   release.resolve();await task;
 });
+
+test('duplicate concurrent misses reuse only successful content writes when explicitly enabled',async()=>{
+  for(const allowReuse of [false,true]){
+    const cache=new Map(),writes=[];
+    const request=(id,text)=>translateWithCache(setup({
+      cache,items:[{id,text:'same source'}],...(allowReuse?{skipUnchangedWrites:true}:{}),
+      translate:async()=>[{id,text}],
+      persist:next=>{writes.push([...next.values()]);if(writes.length===1)throw new Error('disk full');},
+    }));
+    const tasks=['甲','甲','甲','乙'].map((text,i)=>request(String(i),text));
+    await assert.rejects(tasks[0],/disk full/);
+    assert.deepEqual(await Promise.all(tasks.slice(1)),[[{id:'1',text:'甲'}],[{id:'2',text:'甲'}],[{id:'3',text:'乙'}]]);
+    assert.deepEqual(writes,allowReuse?[['甲'],['甲'],['乙']]:[['甲'],['甲'],['甲'],['乙']]);
+    assert.deepEqual([...cache.values()],['乙']);
+  }
+});
