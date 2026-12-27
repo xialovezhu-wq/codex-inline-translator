@@ -62,6 +62,20 @@ test('visited pages are durable descriptors and completing them does not require
     assert.equal((await restored.snapshot(true)).total,2);
   }finally{h.close();}
 });
+test('recovery skips page checks for completed jobs but a new visit still respects exclusions',async()=>{
+  const h=setup();try{
+    const done=input('done'),pending=input('pending'),checked=[];
+    await h.queue.enqueue({items:[done,pending]},true);
+    const job=(await h.queue.claim({workerId:'worker'},true)).job;
+    await h.queue.complete({...job,outcome:'no-text'},true);
+    const restored=new ImageJobs({...h.options,pageAllowed:url=>{checked.push(url);return false;}});
+    const status=await restored.snapshot(true);
+    assert.deepEqual(checked,[pending.pageUrl]);
+    assert.equal(status.jobs.find(j=>j.id===job.id).state,'completed');
+    assert.equal(status.jobs.find(j=>j.pageUrl===pending.pageUrl).stage,'此网页已设为不翻译');
+    assert.equal((await restored.enqueue({items:[done]},true)).suppressed,1);
+  }finally{h.close();}
+});
 test('revisiting a completed cache hit updates memory without rewriting the durable job file',async()=>{
   const h=setup();try{
     await h.queue.enqueue({items:[input('cached-revisit')]},true);
