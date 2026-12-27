@@ -21,24 +21,19 @@ import {
   formatIndexSubtitleEvents,
   handleSubtitle,
 } from "./trans";
+import { makeApiSetting } from "./trans.fixtures";
 import {
-  DEFAULT_API_LIST,
   OPT_TRANS_DEEPSEEK,
   OPT_TRANS_GEMINI,
   OPT_TRANS_OPENAI,
   defaultSubtitlePrompt,
 } from "../config";
-import { fetchData } from "../libs/fetch";
-import { fetchStream } from "../libs/fetch";
+import { fetchData, fetchStream } from "../libs/fetch";
 
 const getApiSetting = (apiType) => ({
-  ...DEFAULT_API_LIST.find((api) => api.apiType === apiType),
+  ...makeApiSetting(apiType),
+  subtitlePrompt: defaultSubtitlePrompt,
   useStream: true,
-  key: "test-key",
-  model: "test-model",
-  fetchInterval: 0,
-  fetchLimit: 1,
-  httpTimeout: 1000,
 });
 
 const events = [

@@ -2,6 +2,7 @@ import { readFileSync } from 'node:fs';
 import { resolve } from 'node:path';
 import { describe, expect, it } from 'vitest';
 import { createExtensionManifest } from '../../apps/extension/manifest';
+import testIdentity from './manifest-identity.json';
 
 const extensionPackage = JSON.parse(
   readFileSync(resolve(process.cwd(), 'apps/extension/package.json'), 'utf8'),
@@ -12,8 +13,9 @@ describe('dual-target extension manifests', () => {
     const chromium = createExtensionManifest('chromium', extensionPackage.version);
     const firefox = createExtensionManifest('firefox', extensionPackage.version);
 
+    expect(chromium).toMatchObject(testIdentity);
+    expect(firefox).toMatchObject(testIdentity);
     for (const key of [
-      'name',
       'version',
       'icons',
       'optional_permissions',
