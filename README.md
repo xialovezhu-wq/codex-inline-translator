@@ -51,3 +51,24 @@ cd extensions/manga && npm run build:extension:chromium && cd ../..
 听译还需要本机 whisper.cpp 与语音模型，路径在 `bridge/speech.mjs` 中解析；本仓库不附带它们。OCR、复杂背景修复、竖排与特殊网页图片发现都有各自边界。测试命令 `npm test` 只验证连接层；浏览器实机行为、模型账户权限与整页译图质量必须另外验证。
 
 仓库不包含任何登录状态、Token、扩展运行身份、浏览记录、原始漫画、译图、OCR 结果、任务队列、语音文件或性能实测报告。根许可证为 GPL-3.0，详细署名见 `THIRD_PARTY_NOTICES.md`。
+
+## 在同一提交里批量查文件
+
+在仓库根目录固定一次本地 `HEAD`，再用一个 Git 进程查询连接程序和两个扩展。每项依次显示对象编号、类型和字节数。核对指定版本时，把 `HEAD` 换成完整提交号。示例在 Git 2.54 上用 Bash 和 zsh 验证过。
+
+```bash
+(
+  set -eo pipefail
+  export GIT_NO_LAZY_FETCH=1 GIT_NO_REPLACE_OBJECTS=1 GIT_OPTIONAL_LOCKS=0
+  rev=$(git rev-parse --verify 'HEAD^{commit}')
+  printf '%s\0' "${rev}:bridge/server.mjs" "${rev}:extensions/web/package.json" "${rev}:extensions/manga/package.json" |
+    git cat-file --batch-check --buffer -Z |
+    while IFS= read -r -d '' result; do printf '%q\n' "$result"; done
+)
+```
+
+按仓库根目录填写路径，每项单独加引号。大写 `-Z` 让输入和输出都用 NUL 分隔，保留路径中的空格和换行。逐项核对返回数量和类型，只有 `blob` 才按文件读取。即使退出码为零，也可能返回 `missing`。[命令只查本机对象](https://git-scm.com/docs/git)，缺项不能证明远端缺文件。未提交的修改请另看工作树。
+
+- 只看一个小文件可用 `git --no-lazy-fetch --no-replace-objects show HEAD:bridge/server.mjs`。若 Git 不支持大写 `-Z`，请逐项核对，不要换成小写 `-z`。
+- 只列路径可复用已有清单或运行 `git --no-lazy-fetch --no-replace-objects ls-tree -r -z --name-only HEAD`。
+- 程序批读正文时，先按大小筛选，再用 [`git cat-file --batch --buffer -Z`](https://git-scm.com/docs/git-cat-file) 代替上面的查询和显示循环。每个命中项先读到头部末尾的 NUL，再按所报字节数读正文，核对尾部 NUL。二进制正文里也可能有 NUL。
