@@ -633,10 +633,12 @@ export class Translator {
     return count ? { count, nextOffset } : null;
   }
 
-  #findPlainTextLineEnd(source, offset) {
+  #findPlainTextLineEnd(source, offset, limit) {
+    // 多看一个码元，区分恰好装满的行和仍需按句拆分的长行。
+    const end = Math.min(source.length, offset + limit + 1);
     let cursor = offset;
 
-    while (cursor < source.length) {
+    while (cursor < end) {
       const char = source[cursor];
       if (char === "\r" || char === "\n") break;
       cursor++;
@@ -657,7 +659,7 @@ export class Translator {
       };
     }
 
-    const lineEnd = this.#findPlainTextLineEnd(source, offset);
+    const lineEnd = this.#findPlainTextLineEnd(source, offset, limit);
     const lineLength = lineEnd - offset;
 
     if (lineLength <= limit) {
