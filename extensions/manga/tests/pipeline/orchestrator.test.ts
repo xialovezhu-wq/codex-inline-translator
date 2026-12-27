@@ -6,6 +6,7 @@ import type {
 } from '../../packages/image-pipeline/src/runtime/platform';
 import type { PipelineConfig, PipelineProgress, TextRegion } from '../../packages/image-pipeline/src/types';
 import type { ModelRuntime } from '@shinobu/model-runtime';
+import type { DiagnosticLogObserver } from '@shinobu/diagnostics';
 import type { TextTranslator } from '@shinobu/text-translation';
 import { createImagePipeline } from '../../packages/image-pipeline/src';
 
@@ -275,6 +276,63 @@ describe('runPipeline', () => {
     expect(artifacts.resultCanvas).toBe(typesetCanvas);
     expect(pipelineMocks.runTranslate).toHaveBeenCalledOnce();
     expect(pipelineMocks.drawTypeset).toHaveBeenCalledOnce();
+  });
+
+  it('keeps unboxed narration in layout and reports it as information', async () => {
+    const emit = vi.fn<DiagnosticLogObserver['emit']>();
+    const { matchRegionsToBubbles } = await vi.importActual<
+      typeof import('../../packages/image-pipeline/src/pipeline/bubbleDetect')
+    >('../../packages/image-pipeline/src/pipeline/bubbleDetect');
+    const dialogue = { ...ocrRegion };
+    const box = dialogue.box;
+    const narrationBox = { ...box, y: box.y + box.height };
+    const narration = { ...ocrRegion, id: 'narration', box: { ...narrationBox } };
+    const mask = { ...box, data: new Uint8Array(box.width * box.height).fill(1) };
+    pipelineMocks.runOcr.mockResolvedValueOnce({ regions: [dialogue, narration], actualProvider: 'wasm' });
+    pipelineMocks.detectBubbles.mockResolvedValueOnce({
+      bubbles: [{ box, mask, score: 1 }],
+      actualProvider: 'wasm',
+    });
+    pipelineMocks.matchRegionsToBubbles.mockImplementationOnce(matchRegionsToBubbles);
+    const warn = vi.spyOn(console, 'warn');
+    const error = vi.spyOn(console, 'error');
+    try {
+      await runPipeline(
+        createFile(),
+        { ...baseConfig, processMode: 'original', diagnosticRunId: 'mixed' },
+        () => {},
+        { ...runtimeOptions, observer: { emit } },
+      );
+      expect(emit).toHaveBeenCalledWith(expect.objectContaining({
+        category: 'pipeline.bubble', level: 'info',
+        data: expect.objectContaining({ unmatchedRegionIds: [narration.id] }),
+      }));
+      const bubbleLogs = emit.mock.calls.map(([event]) => event).filter(event => event.category === 'pipeline.bubble');
+      expect(bubbleLogs.some(event => event.level === 'warn' || event.level === 'error')).toBe(false);
+      expect(pipelineMocks.drawTypeset.mock.calls[0][1]).toContainEqual(
+        expect.objectContaining({ id: narration.id, box: narrationBox }),
+      );
+      expect(warn).not.toHaveBeenCalled();
+      expect(error).not.toHaveBeenCalled();
+    } finally {
+      warn.mockRestore();
+      error.mockRestore();
+    }
+  });
+
+  it('surfaces real bubble detector failures in both diagnostics and the pipeline result', async () => {
+    const emit = vi.fn<DiagnosticLogObserver['emit']>();
+    pipelineMocks.detectBubbles.mockRejectedValueOnce(new Error('detector offline'));
+    await expect(runPipeline(
+      createFile(),
+      { ...baseConfig, diagnosticRunId: 'failed' },
+      () => {},
+      { ...runtimeOptions, observer: { emit } },
+    )).rejects.toMatchObject({ stage: 'bubble' });
+    expect(emit).toHaveBeenCalledWith(expect.objectContaining({
+      category: 'pipeline.bubble', level: 'error',
+      error: expect.objectContaining({ message: 'detector offline' }),
+    }));
   });
 
   it('skips translation and typesetting in erase mode', async () => {
