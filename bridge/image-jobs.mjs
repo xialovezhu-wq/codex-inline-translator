@@ -135,25 +135,41 @@ export class ImageJobs {
     return positions;
   }
   recentJobs(all){
-    const limit=50,byUpdate=(a,b)=>b.updatedAt-a.updatedAt;
+    const limit=50,tailStart=all.length-limit;
     // Keep the original comparator's coercion and errors for older queue files.
-    const fullWindow=()=>all.toSorted(byUpdate).slice(0,limit);
-    if(all.length<=2*limit)return fullWindow();
-    // These windows are disjoint, so at least 50 jobs meet this cutoff.
-    // Any newer job can still qualify, including jobs in the middle.
-    const sample=all.slice(0,limit).concat(all.slice(-limit));
-    if(!sample.every(job=>Number.isFinite(job.updatedAt)))return fullWindow();
-    const cutoff=sample.sort(byUpdate)[limit-1].updatedAt;
-    const candidates=[];
-    let ties=0;
-    for(const job of all){
-      if(!Number.isFinite(job.updatedAt))return fullWindow();
-      if(job.updatedAt<cutoff)continue;
-      // Stable sorting would keep the earliest registrations among ties.
-      if(job.updatedAt===cutoff&&++ties>limit)continue;
-      candidates.push(job);
+    const fullWindow=()=>all.toSorted((a,b)=>b.updatedAt-a.updatedAt).slice(0,limit);
+    if(tailStart<=0)return fullWindow();
+    // The heap root is the last qualifying job. Later registrations lose ties.
+    const oldestFirst=(a,b)=>a.time-b.time||b.index-a.index;
+    const heap=[];
+    for(let i=tailStart;i<all.length;i++){
+      const time=all[i].updatedAt;
+      if(!Number.isFinite(time))return fullWindow();
+      heap.push({time,index:i});
     }
-    return candidates.sort(byUpdate).slice(0,limit);
+    heap.sort(oldestFirst);
+    // Visit both ends of the remaining range to avoid repeated replacements
+    // in long ascending or descending runs. Every index is still considered.
+    let left=0,right=tailStart-1;
+    for(let step=0;step<tailStart;step++){
+      const i=step%2?right--:left++;
+      const time=all[i].updatedAt;
+      if(!Number.isFinite(time))return fullWindow();
+      const entry=heap[0];
+      if(time<entry.time||time===entry.time&&i>entry.index)continue;
+      // Replace the root and restore heap order along one path.
+      entry.time=time;entry.index=i;
+      let slot=0;
+      while(2*slot+1<limit){
+        let child=2*slot+1;
+        if(child+1<limit&&oldestFirst(heap[child+1],heap[child])<0)child++;
+        if(oldestFirst(entry,heap[child])<=0)break;
+        heap[slot]=heap[child];
+        slot=child;
+      }
+      heap[slot]=entry;
+    }
+    return heap.sort((a,b)=>oldestFirst(b,a)).map(entry=>all[entry.index]);
   }
   snapshotView(enabled,available,filter={}){
     const all=[...this.jobs.values()],projection=this.projection(all,false),{counts}=projection;

@@ -3,19 +3,19 @@ import test from 'node:test';
 import {ImageJobs} from './image-jobs.mjs';
 
 function makeQueue(size){
-  const queue=new ImageJobs({file:null,cache:{available:async()=>true},now:()=>10_000});
+  const queue=new ImageJobs({file:null,cache:{available:async()=>true},now:()=>20_000});
   queue.save=()=>assert.fail('a fresh snapshot must not write the queue');
   for(let i=0;i<size;i++){
     // Both ends are old. The same 50 middle entries win, even when an equal
     // timestamp appears later and thousands of newer-than-the-ends rows are added.
     const hot=(i>=50&&i<100)||i===size-51;
-    const updatedAt=hot?9000:i<50||i>=size-50?1:2+(i*37)%8000;
+    const updatedAt=hot?19_000:i<50||i>=size-50?10_000:10_001+(i*37)%8000;
     const state=i===50?'running':i===51?'failed':i%4?'queued':'completed';
     const id='entry-'+i;
     queue.jobs.set(id,{
       id,imageUrl:'https://images.example/'+i+'.png',pageUrl:'https://reader.example/'+i,
       createdAt:Math.floor(i/3),updatedAt,state,stage:'stage '+i,
-      ...(state==='running'?{leaseUntil:11_000,workerId:'private',leaseId:'private'}:{}),
+      ...(state==='running'?{leaseUntil:21_000,workerId:'private',leaseId:'private'}:{}),
       ...(state==='failed'?{error:'invalid image',recovery:{policy:'manual'}}:{}),
     });
   }
