@@ -99,6 +99,26 @@ test('concurrent model work remains parallel while serialized commits retain bot
   assert.deepEqual([...cache],[...snapshots[1]]);
 });
 
+test('a failed cache commit does not prevent an already queued translation from being saved',async()=>{
+  const cache=new Map(),entered=deferred(),release=deferred(),translated=deferred();
+  const first=translateWithCache(setup({cache,items:[items[0]],
+    translate:async()=>[{id:items[0].id,text:'甲'}],
+    persist:async()=>{entered.resolve();await release.promise;throw new Error('disk full');}
+  }));
+  const failed=assert.rejects(first,/disk full/);
+  await entered.promise;
+  let stored=new Map();
+  const second=translateWithCache(setup({cache,items:[items[1]],
+    translate:async()=>[{id:items[1].id,text:'乙'}],onPartial:translated.resolve,
+    persist:async candidate=>{stored=new Map(candidate);}
+  }));
+  await translated.promise;
+  release.resolve();
+  await Promise.all([failed,second]);
+  assert.deepEqual([...stored.values()],['乙']);
+  assert.deepEqual([...cache],[...stored]);
+});
+
 test('a request cancelled while waiting for another commit never persists its candidate',async()=>{
   const cache=new Map(),entered=deferred(),release=deferred(),controller=new AbortController();let saves=0;
   const persist=async()=>{saves++;entered.resolve();await release.promise;};

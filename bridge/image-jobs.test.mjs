@@ -89,6 +89,9 @@ test('revisiting a completed cache hit updates memory without rewriting the dura
     const moved={...input('cached-revisit'),pageUrl:'https://reader.example/another-page'};
     await h.queue.enqueue({items:[moved]},true);assert.equal(saves,1);
     assert.equal(new ImageJobs(h.options).jobs.get(active.id).pageUrl,moved.pageUrl);
+    const policyOnly={...moved,referrerPolicy:'no-referrer'};
+    await h.queue.enqueue({items:[policyOnly]},true);
+    assert.equal(new ImageJobs(h.options).jobs.get(active.id).referrerPolicy,policyOnly.referrerPolicy);
   }finally{h.close();}
 });
 test('unchanged heartbeats renew the live lease without persistence while stage changes persist',async()=>{
