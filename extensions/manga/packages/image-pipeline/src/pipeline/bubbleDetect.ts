@@ -251,11 +251,24 @@ export function decodeBubbleMasks(
     let nonzeroY1 = scanY2;
     let nonzeroX2 = scanX1;
     let nonzeroY2 = scanY1;
+    let previousMiy = -1;
 
     for (let iy = scanY1; iy < scanY2; iy++) {
       const mfy = (iy * prep.ratio + prep.padY) * scaleY;
       const miy = Math.floor(mfy);
       if (miy < my1 || miy >= my2) continue;
+
+      // Consecutive source rows sampling the same proto row are identical.
+      // An empty previous row needs neither copying nor extending the bounds.
+      if (miy === previousMiy) {
+        if (nonzeroY2 === iy) {
+          const offset = (iy - scanY1) * scanWidth;
+          sampledPixels.copyWithin(offset, offset - scanWidth, offset);
+          nonzeroY2 = iy + 1;
+        }
+        continue;
+      }
+      previousMiy = miy;
 
       for (let ix = scanX1; ix < scanX2; ix++) {
         const mfx = (ix * prep.ratio + prep.padX) * scaleX;
