@@ -52,6 +52,40 @@ describe('local bubble masks', () => {
     });
   });
 
+  it('keeps a blank band between two expanded rows and includes the final scanline', () => {
+    const [mask] = decodeBubbleMasks(
+      [{ box: { x: 0, y: 0, width: 6, height: 6 }, score: 1, maskCoeffs: Float32Array.of(1) }],
+      Float32Array.of(1, -1, -1, -1, -1, -1, -1, -1, 1),
+      [1, 1, 3, 3],
+      { input: new Float32Array(), size: 6, ratio: 1, padX: 0, padY: 0 },
+      6, 6,
+    );
+
+    expect(mask).toEqual({
+      x: 0, y: 0, width: 6, height: 6,
+      data: Uint8Array.of(
+        1, 1, 0, 0, 0, 0,
+        1, 1, 0, 0, 0, 0,
+        0, 0, 0, 0, 0, 0,
+        0, 0, 0, 0, 0, 0,
+        0, 0, 0, 0, 1, 1,
+        0, 0, 0, 0, 1, 1,
+      ),
+    });
+  });
+
+  it('trims a projected patch with a nonzero origin after repeating a single row', () => {
+    const [mask] = decodeBubbleMasks(
+      [{ box: { x: 7.1, y: 7.1, width: 0.8, height: 0.8 }, score: 1, maskCoeffs: Float32Array.of(1) }],
+      Float32Array.of(-1, -1, -1, -1, -1, -1, -1, -1, 1),
+      [1, 1, 3, 3],
+      { input: new Float32Array(), size: 9, ratio: 1, padX: 0, padY: 0 },
+      9, 9,
+    );
+
+    expect(mask).toEqual({ x: 6, y: 6, width: 3, height: 3, data: new Uint8Array(9).fill(1) });
+  });
+
   it('queries single-channel pixels in source-image coordinates', () => {
     const mask = createLocalMask();
 
